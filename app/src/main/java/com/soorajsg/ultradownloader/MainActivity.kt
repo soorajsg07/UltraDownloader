@@ -2,6 +2,10 @@
 package com.soorajsg.ultradownloader
 
 import android.graphics.Bitmap
+import android.app.DownloadManager
+import android.content.Context
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.delay
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
@@ -186,7 +190,20 @@ fun UltraDownloaderScreen() {
     }
 
     val scope = rememberCoroutineScope()
+    
+val context = LocalContext.current
 
+val downloadController = remember(context) {
+    DownloadController(context)
+}
+
+var activeDownloadId by remember {
+    mutableStateOf<Long?>(null)
+}
+
+var downloadProgress by remember {
+    mutableStateOf<DownloadProgress?>(null)
+}
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = Background
@@ -535,11 +552,48 @@ fun UltraDownloaderScreen() {
                             fontSize = 12.sp
                         )
 
-                        Text(
-                            "Format detected. Download functionality will be added separately.",
-                            color = Muted,
-                            fontSize = 12.sp
-                        )
+                       Spacer(Modifier.height(16.dp))
+
+Button(
+    onClick = {
+        val format = selectedFormat
+
+        if (format == null) {
+            message = "Please select a media format."
+            return@Button
+        }
+
+        try {
+            val downloadId =
+                downloadController.startDownload(format)
+
+            activeDownloadId = downloadId
+            downloadProgress = null
+
+            message = "Download started successfully."
+
+        } catch (e: Exception) {
+            message = e.message ?: "Unable to start download."
+        }
+    },
+    enabled = selectedFormat != null,
+    modifier = Modifier
+        .fillMaxWidth()
+        .height(50.dp),
+    shape = RoundedCornerShape(12.dp)
+) {
+    Icon(
+        Icons.Default.Download,
+        contentDescription = null
+    )
+
+    Spacer(Modifier.width(8.dp))
+
+    Text(
+        "Download Now",
+        fontWeight = FontWeight.Bold
+    )
+}
                     }
                 }
             }
