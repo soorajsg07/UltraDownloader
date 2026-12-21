@@ -77,7 +77,7 @@ class DownloadEngine(context: Context) {
             require(code in 200..399) { "Server returned HTTP $code. This server may not allow HEAD requests." }
             val finalUrl = connection.url.toString()
             val disposition = connection.getHeaderField("Content-Disposition").orEmpty()
-            val fromHeader = Regex("filename\*?=(?:UTF-8''|")?([^;"]+)", RegexOption.IGNORE_CASE)
+            val fromHeader = Regex("""filename\*?=(?:UTF-8''|")?([^;"]+)""", RegexOption.IGNORE_CASE)
                 .find(disposition)?.groupValues?.get(1)?.trim('"')
             val pathName = Uri.parse(finalUrl).lastPathSegment
             val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(connection.contentType?.substringBefore(";"))
@@ -102,7 +102,7 @@ class DownloadEngine(context: Context) {
             "This server does not advertise byte-range support or a known file size. Use the standard single-stream downloader instead."
         }
         val id = UUID.randomUUID().toString()
-        val count = requestedConnections.coerceIn(1, 32).coerceAtMost(probe.totalBytes.toInt().coerceAtLeast(1))
+        val count = minOf(requestedConnections.coerceIn(1, 32).toLong(), probe.totalBytes).toInt().coerceAtLeast(1)
         val task = DownloadTask(id, probe.url, uniqueFileName(probe.fileName), probe.totalBytes, 0L, count, TaskState.QUEUED)
         tasks[id] = task
         downloaded[id] = AtomicLong(0L)
@@ -116,7 +116,8 @@ class DownloadEngine(context: Context) {
     private fun start(task: DownloadTask) {
         val current = tasks[task.id] ?: return
         if (current.state == TaskState.RUNNING || current.state == TaskState.COMPLETED) return
-        cancelled.getOrPut(task.id) { AtomicBoolean(false) }.set(false)
+        val runToken = AtomicBoolean(false)
+        cancelled[task.id] = runToken
         tasks[task.id] = current.copy(state = TaskState.RUNNING, error = null)
         save(tasks.getValue(task.id))
         val partDir = File(root, "${task.id}.parts").apply { mkdirs() }
@@ -130,7 +131,7 @@ class DownloadEngine(context: Context) {
                 try {
                     fetchSegment(task, index, start, end, part)
                 } catch (e: Exception) {
-                    if (cancelled[task.id]?.get() != true) fail(task.id, e.message ?: "Segment download failed")
+                    if (!runToken.get()) fail(task.id, e.message ?: "Segment download failed")
                 }
             }
         }
@@ -148,7 +149,14 @@ class DownloadEngine(context: Context) {
                         val part = File(partDir, "$i.part")
                         part.inputStream().use { input ->
                             target.seek((task.totalBytes * i) / segments)
-                            input.copyTo(target)
+                            run {
+                                val buffer = ByteArray(64 * 1024)
+                                while (true) {
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    target.write(buffer, 0, count)
+                                }
+                            }
                         }
                     }
                 }
@@ -160,16 +168,13 @@ class DownloadEngine(context: Context) {
         }
     }
 
-    private fun fetchSegment(task: DownloadTask, index: Int, start: Long, end: Long, part: File) {
+    private fun fetchSegment(task: DownloadTask, index: Int, start: Long, end: Long, part: File, runToken: AtomicBoolean) {
         var offset = if (part.exists()) part.length() else 0L
         if (offset > end - start + 1L) {
             part.delete()
             offset = 0L
         }
-        if (offset == end - start + 1L) {
-            addBytes(task.id, offset)
-            return
-        }
+        if (offset == end - start + 1L) return
         val connection = (URL(task.url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 20000
             readTimeout = 30000
@@ -185,9 +190,10 @@ class DownloadEngine(context: Context) {
                 part.outputStream(true).use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
-                        if (cancelled[task.id]?.get() == true) return
+                        if (runToken.get()) return
                         val count = input.read(buffer)
                         if (count < 0) break
+                        if (runToken.get()) return
                         output.write(buffer, 0, count)
                         addBytes(task.id, count.toLong())
                     }
