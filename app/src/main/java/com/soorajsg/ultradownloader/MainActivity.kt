@@ -872,13 +872,44 @@ fun UltraDownloaderScreen() {
                     ) {
                         MediaBrowserScreen(
                             onClose = { showMediaBrowser = false },
-                            onUseMediaLink = { detectedUrl ->
-                                url = detectedUrl
+                            onDownloadSelected = { detectedUrls ->
+                                showMediaBrowser = false
+                                url = detectedUrls.firstOrNull().orEmpty()
                                 metadata = null
                                 formatResult = null
                                 selectedFormat = null
-                                message = "Detected media URL added. Tap Fetch Media Information to inspect it."
-                                showMediaBrowser = false
+                                message = "Preparing ${detectedUrls.size} selected file(s)..."
+
+                                scope.launch {
+                                    var started = 0
+                                    var failed = 0
+
+                                    detectedUrls.forEach { detectedUrl ->
+                                        try {
+                                            val result = fetchDirectMediaFormats(detectedUrl)
+                                            val format = result.formats.firstOrNull()
+
+                                            if (result.success && format != null) {
+                                                val downloadId = downloadController.startDownload(format)
+                                                activeDownloadId = downloadId
+                                                started++
+                                            } else {
+                                                failed++
+                                            }
+                                        } catch (e: Exception) {
+                                            failed++
+                                        }
+                                    }
+
+                                    message = when {
+                                        started > 0 && failed == 0 ->
+                                            "Started $started selected download(s)."
+                                        started > 0 ->
+                                            "Started $started download(s); $failed link(s) could not be downloaded directly."
+                                        else ->
+                                            "None of the selected links could be downloaded as direct media files."
+                                    }
+                                }
                             }
                         )
                     }
