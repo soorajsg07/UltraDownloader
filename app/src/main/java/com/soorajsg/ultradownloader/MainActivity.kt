@@ -40,6 +40,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UltraDownloaderScreen() {
     var url by remember { mutableStateOf("") }
