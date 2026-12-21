@@ -93,7 +93,7 @@ class DownloadEngine(context: Context) {
             }
             val finalUrl = connection.url.toString()
             val disposition = connection.getHeaderField("Content-Disposition").orEmpty()
-            val fromHeader = Regex("""filename\\*?=(?:UTF-8''|")?([^;"]+)""", RegexOption.IGNORE_CASE)
+            val fromHeader = Regex("""filename\*?=(?:UTF-8''|")?([^;"]+)""", RegexOption.IGNORE_CASE)
                 .find(disposition)?.groupValues?.get(1)?.trim('"')
                 ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
             val pathName = Uri.parse(finalUrl).lastPathSegment
@@ -249,7 +249,7 @@ class DownloadEngine(context: Context) {
                 "The server did not honour the byte-range request (HTTP $code). Multi-part download is unavailable for this URL."
             }
             val contentRange = connection.getHeaderField("Content-Range").orEmpty()
-            val match = Regex("""bytes (\\d+)-(\\d+)/(\\d+|\\*)""", RegexOption.IGNORE_CASE).find(contentRange)
+            val match = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE).find(contentRange)
             require(match != null && match.groupValues[1].toLong() == startByte + offset &&
                 match.groupValues[2].toLong() <= endByte) {
                 "The server returned an unexpected byte range. Download stopped to protect file integrity."
