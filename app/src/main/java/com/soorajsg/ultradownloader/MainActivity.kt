@@ -1,9 +1,13 @@
 
 package com.soorajsg.ultradownloader
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,18 +18,32 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 
 private val Background = Color(0xFF0D0E14)
 private val SurfaceDark = Color(0xFF191B26)
 private val Purple = Color(0xFF9565F5)
 private val Muted = Color(0xFF9295A5)
 
+data class VideoMetadata(
+    val title: String,
+    val creator: String,
+    val thumbnail: Bitmap?
+)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -40,23 +58,101 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+private fun isSupportedYoutubeUrl(value: String): Boolean {
+    return try {
+        val uri = Uri.parse(value.trim())
+        val host = uri.host?.lowercase()?.removePrefix("www.")
+
+        (uri.scheme == "https" || uri.scheme == "http") &&
+            (host == "youtube.com" ||
+             host == "m.youtube.com" ||
+             host == "youtu.be") &&
+            !uri.path.isNullOrBlank()
+    } catch (e: Exception) {
+        false
+    }
+}
+
+private suspend fun fetchVideoMetadata(
+    videoUrl: String
+): VideoMetadata = withContext(Dispatchers.IO) {
+
+    val endpoint =
+        "https://www.youtube.com/oembed?url=" +
+        Uri.encode(videoUrl.trim()) +
+        "&format=json"
+
+    val connection =
+        URL(endpoint).openConnection() as HttpURLConnection
+
+    connection.connectTimeout = 15000
+    connection.readTimeout = 15000
+    connection.requestMethod = "GET"
+
+    try {
+        val responseCode = connection.responseCode
+
+        if (responseCode != 200) {
+            throw Exception(
+                "Unable to fetch video information. HTTP $responseCode"
+            )
+        }
+
+        val response = connection.inputStream
+            .bufferedReader()
+            .use { it.readText() }
+
+        val json = JSONObject(response)
+
+        val title = json.getString("title")
+        val creator = json.getString("author_name")
+        val thumbnailUrl = json.optString("thumbnail_url")
+
+        val thumbnail = if (thumbnailUrl.isNotBlank()) {
+            try {
+                val imageConnection =
+                    URL(thumbnailUrl).openConnection()
+                        as HttpURLConnection
+
+                imageConnection.connectTimeout = 10000
+                imageConnection.readTimeout = 10000
+
+                try {
+                    imageConnection.inputStream.use {
+                        BitmapFactory.decodeStream(it)
+                    }
+                } finally {
+                    imageConnection.disconnect()
+                }
+            } catch (e: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+
+        VideoMetadata(
+            title = title,
+            creator = creator,
+            thumbnail = thumbnail
+        )
+
+    } finally {
+        connection.disconnect()
+    }
+}
+
 @Composable
 fun UltraDownloaderScreen() {
+
     var url by remember { mutableStateOf("") }
-    var fetched by remember { mutableStateOf(false) }
-    var resolution by remember { mutableStateOf("") }
-    var expanded by remember { mutableStateOf(false) }
+    var metadata by remember {
+        mutableStateOf<VideoMetadata?>(null)
+    }
+    var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
 
-    val resolutions = listOf(
-        "2160p (4K)",
-        "1440p (2K)",
-        "1080p (Full HD)",
-        "720p (HD)",
-        "480p",
-        "360p"
-    )
+    val scope = rememberCoroutineScope()
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -67,6 +163,7 @@ fun UltraDownloaderScreen() {
                 .fillMaxSize()
                 .padding(horizontal = 22.dp)
         ) {
+
             Spacer(Modifier.height(28.dp))
 
             Row(
@@ -78,7 +175,9 @@ fun UltraDownloaderScreen() {
                     tint = Purple,
                     modifier = Modifier.size(34.dp)
                 )
+
                 Spacer(Modifier.width(10.dp))
+
                 Column {
                     Text(
                         "UltraDownloader",
@@ -86,6 +185,7 @@ fun UltraDownloaderScreen() {
                         fontWeight = FontWeight.Bold,
                         color = Color.White
                     )
+
                     Text(
                         "YOUR DOWNLOAD MANAGER",
                         fontSize = 9.sp,
@@ -93,7 +193,9 @@ fun UltraDownloaderScreen() {
                         color = Muted
                     )
                 }
+
                 Spacer(Modifier.weight(1f))
+
                 IconButton(onClick = {
                     message = "Settings coming soon"
                 }) {
@@ -113,6 +215,7 @@ fun UltraDownloaderScreen() {
                 fontWeight = FontWeight.Bold,
                 color = Color.White
             )
+
             Text(
                 "Your media, your way.",
                 fontSize = 15.sp,
@@ -129,6 +232,7 @@ fun UltraDownloaderScreen() {
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(18.dp)) {
+
                     Text(
                         "VIDEO URL",
                         color = Muted,
@@ -143,8 +247,8 @@ fun UltraDownloaderScreen() {
                         value = url,
                         onValueChange = {
                             url = it
-                            fetched = false
-                            resolution = ""
+                            metadata = null
+                            message = ""
                         },
                         modifier = Modifier.fillMaxWidth(),
                         placeholder = {
@@ -156,6 +260,20 @@ fun UltraDownloaderScreen() {
                                 contentDescription = null
                             )
                         },
+                        trailingIcon = {
+                            if (url.isNotEmpty()) {
+                                IconButton(onClick = {
+                                    url = ""
+                                    metadata = null
+                                    message = ""
+                                }) {
+                                    Icon(
+                                        Icons.Default.Clear,
+                                        contentDescription = "Clear URL"
+                                    )
+                                }
+                            }
+                        },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp)
                     )
@@ -164,84 +282,133 @@ fun UltraDownloaderScreen() {
 
                     Button(
                         onClick = {
-                            message = if (url.isBlank()) {
-                                "Please enter a video URL"
-                            } else {
-                                "Video information engine is not connected yet"
+                            if (loading) return@Button
+
+                            if (!isSupportedYoutubeUrl(url)) {
+                                message =
+                                    "Please enter a valid YouTube URL."
+                                metadata = null
+                                return@Button
                             }
-                            fetched = false
+
+                            scope.launch {
+                                loading = true
+                                metadata = null
+                                message = ""
+
+                                try {
+                                    metadata =
+                                        fetchVideoMetadata(url)
+
+                                    message =
+                                        "Video information fetched successfully."
+
+                                } catch (e: Exception) {
+                                    message =
+                                        e.message
+                                            ?: "Unable to fetch video information."
+                                } finally {
+                                    loading = false
+                                }
+                            }
                         },
+                        enabled = !loading,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Icon(
-                            Icons.Default.Search,
-                            contentDescription = null
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "Fetch Video Information",
-                            fontWeight = FontWeight.Bold
-                        )
+                        if (loading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                color = Color.White,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text("Fetching information...")
+                        } else {
+                            Icon(
+                                Icons.Default.Search,
+                                contentDescription = null
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "Fetch Video Information",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
 
-                    if (fetched) {
-                        Spacer(Modifier.height(18.dp))
+                    metadata?.let { video ->
+                        Spacer(Modifier.height(20.dp))
 
-                        Text(
-                            "SELECT RESOLUTION",
-                            color = Muted,
-                            fontSize = 11.sp
+                        HorizontalDivider(
+                            color = Muted.copy(alpha = 0.3f)
                         )
 
-                        ExposedDropdownMenuBox(
-                            expanded = expanded,
-                            onExpandedChange = {
-                                expanded = !expanded
-                            }
-                        ) {
-                            OutlinedTextField(
-                                value = resolution,
-                                onValueChange = {},
-                                readOnly = true,
+                        Spacer(Modifier.height(16.dp))
+
+                        Text(
+                            "VIDEO INFORMATION",
+                            color = Purple,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        Spacer(Modifier.height(12.dp))
+
+                        video.thumbnail?.let { bitmap ->
+                            Image(
+                                bitmap = bitmap.asImageBitmap(),
+                                contentDescription = "Video thumbnail",
                                 modifier = Modifier
-                                    .menuAnchor()
-                                    .fillMaxWidth(),
-                                trailingIcon = {
-                                    ExposedDropdownMenuDefaults.TrailingIcon(
-                                        expanded = expanded
+                                    .fillMaxWidth()
+                                    .height(180.dp)
+                                    .background(
+                                        Background,
+                                        RoundedCornerShape(12.dp)
                                     )
-                                }
                             )
 
-                            ExposedDropdownMenu(
-                                expanded = expanded,
-                                onDismissRequest = {
-                                    expanded = false
-                                }
-                            ) {
-                                resolutions.forEach { item ->
-                                    DropdownMenuItem(
-                                        text = { Text(item) },
-                                        onClick = {
-                                            resolution = item
-                                            expanded = false
-                                        }
-                                    )
-                                }
-                            }
+                            Spacer(Modifier.height(12.dp))
                         }
+
+                        Text(
+                            video.title,
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        Spacer(Modifier.height(5.dp))
+
+                        Text(
+                            "Creator: ${video.creator}",
+                            color = Muted,
+                            fontSize = 13.sp
+                        )
+
+                        Spacer(Modifier.height(12.dp))
+
+                        Text(
+                            "Metadata retrieved. Available download " +
+                                "formats require a separate supported source.",
+                            color = Muted,
+                            fontSize = 12.sp
+                        )
                     }
                 }
             }
 
             if (message.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
+
                 Text(
                     message,
-                    color = Color(0xFFFFB86C),
+                    color = if (metadata != null)
+                        Color(0xFF65D69A)
+                    else
+                        Color(0xFFFFB86C),
                     fontSize = 12.sp
                 )
             }
@@ -339,6 +506,7 @@ fun FeatureCard(
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 13.sp
             )
+
             Text(
                 subtitle,
                 color = Muted,
@@ -362,6 +530,7 @@ fun BottomItem(
             contentDescription = label,
             tint = if (selected) Purple else Muted
         )
+
         Text(
             label,
             fontSize = 10.sp,
