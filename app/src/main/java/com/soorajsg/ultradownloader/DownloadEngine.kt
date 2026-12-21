@@ -80,21 +80,41 @@ class DownloadEngine(context: Context) {
         require((parsed.scheme == "https" || parsed.scheme == "http") && !parsed.host.isNullOrBlank()) {
             "Enter a valid HTTP or HTTPS URL."
         }
+
+        // Probe with a real one-byte range request. Some hosts reject HEAD but allow GET ranges.
         val connection = (URL(rawUrl.trim()).openConnection() as HttpURLConnection).apply {
-            requestMethod = "HEAD"
+            requestMethod = "GET"
             connectTimeout = 15000
             readTimeout = 15000
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "UltraDownloader/1.0")
+            setRequestProperty("Accept-Encoding", "identity")
+            setRequestProperty("Range", "bytes=0-0")
         }
+
         return try {
             val code = connection.responseCode
             require(code in 200..399) {
-                "Server returned HTTP $code. The server may not allow media inspection."
+                "Server returned HTTP $code. The server may block direct media requests."
             }
+
             val finalUrl = connection.url.toString()
+            val contentRange = connection.getHeaderField("Content-Range").orEmpty()
+            val rangeMatch = Regex("bytes (\\\\d+)-(\\\\d+)/(\\\\d+|\\\\*)", RegexOption.IGNORE_CASE)
+                .find(contentRange)
+            val totalBytes = if (code == HttpURLConnection.HTTP_PARTIAL && rangeMatch != null) {
+                rangeMatch.groupValues[3].toLongOrNull() ?: -1L
+            } else {
+                connection.getHeaderFieldLong("Content-Length", -1L)
+            }
+            val rangeIsValid = code == HttpURLConnection.HTTP_PARTIAL &&
+                rangeMatch != null &&
+                rangeMatch.groupValues[1].toLongOrNull() == 0L &&
+                rangeMatch.groupValues[2].toLongOrNull() == 0L &&
+                totalBytes > 0L
+
             val disposition = connection.getHeaderField("Content-Disposition").orEmpty()
-            val fromHeader = Regex("""filename\*?=(?:UTF-8''|")?([^;"]+)""", RegexOption.IGNORE_CASE)
+            val fromHeader = Regex("filename\\\\*?=(?:UTF-8''|")?([^;"]+)", RegexOption.IGNORE_CASE)
                 .find(disposition)?.groupValues?.get(1)?.trim('"')
                 ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
             val pathName = Uri.parse(finalUrl).lastPathSegment
@@ -106,12 +126,12 @@ class DownloadEngine(context: Context) {
                 .replace(Regex("[^A-Za-z0-9._-]"), "_")
                 .take(120)
                 .ifBlank { generatedName }
+
             DownloadProbe(
                 url = rawUrl.trim(),
                 fileName = safeName,
-                totalBytes = connection.getHeaderFieldLong("Content-Length", -1L),
-                acceptsRanges = connection.getHeaderField("Accept-Ranges")
-                    ?.contains("bytes", ignoreCase = true) == true,
+                totalBytes = totalBytes,
+                acceptsRanges = rangeIsValid,
                 contentType = connection.contentType,
                 finalUrl = finalUrl,
                 etag = connection.getHeaderField("ETag")?.takeIf { it.isNotBlank() },
