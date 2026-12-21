@@ -87,7 +87,7 @@ class DownloadEngine(context: Context) {
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "UltraDownloader/1.0")
         }
-        try {
+        return try {
             val code = connection.responseCode
             require(code in 200..399) {
                 "Server returned HTTP $code. The server may not allow media inspection."
