@@ -10,7 +10,9 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -68,6 +70,16 @@ private fun isSupportedYoutubeUrl(value: String): Boolean {
              host == "m.youtube.com" ||
              host == "youtu.be") &&
             !uri.path.isNullOrBlank()
+    } catch (e: Exception) {
+        false
+    }
+}
+
+private fun isHttpUrl(value: String): Boolean {
+    return try {
+        val uri = Uri.parse(value.trim())
+        (uri.scheme == "https" || uri.scheme == "http") &&
+            !uri.host.isNullOrBlank()
     } catch (e: Exception) {
         false
     }
@@ -142,15 +154,36 @@ private suspend fun fetchVideoMetadata(
     }
 }
 
+private suspend fun fetchDirectMediaFormats(
+    mediaUrl: String
+): FormatInfoResult {
+    return DirectMediaFormatProvider()
+        .getAvailableFormats(mediaUrl)
+}
+
 @Composable
 fun UltraDownloaderScreen() {
 
     var url by remember { mutableStateOf("") }
+
     var metadata by remember {
         mutableStateOf<VideoMetadata?>(null)
     }
+
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
+
+    var formatResult by remember {
+        mutableStateOf<FormatInfoResult?>(null)
+    }
+
+    var selectedFormat by remember {
+        mutableStateOf<MediaFormat?>(null)
+    }
+
+    var formatMenuExpanded by remember {
+        mutableStateOf(false)
+    }
 
     val scope = rememberCoroutineScope()
 
@@ -161,6 +194,7 @@ fun UltraDownloaderScreen() {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 22.dp)
         ) {
 
@@ -234,7 +268,7 @@ fun UltraDownloaderScreen() {
                 Column(Modifier.padding(18.dp)) {
 
                     Text(
-                        "VIDEO URL",
+                        "MEDIA URL",
                         color = Muted,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
@@ -248,11 +282,14 @@ fun UltraDownloaderScreen() {
                         onValueChange = {
                             url = it
                             metadata = null
+                            formatResult = null
+                            selectedFormat = null
+                            formatMenuExpanded = false
                             message = ""
                         },
                         modifier = Modifier.fillMaxWidth(),
                         placeholder = {
-                            Text("Paste video link here")
+                            Text("Paste media link here")
                         },
                         leadingIcon = {
                             Icon(
@@ -265,6 +302,8 @@ fun UltraDownloaderScreen() {
                                 IconButton(onClick = {
                                     url = ""
                                     metadata = null
+                                    formatResult = null
+                                    selectedFormat = null
                                     message = ""
                                 }) {
                                     Icon(
@@ -284,29 +323,51 @@ fun UltraDownloaderScreen() {
                         onClick = {
                             if (loading) return@Button
 
-                            if (!isSupportedYoutubeUrl(url)) {
-                                message =
-                                    "Please enter a valid YouTube URL."
+                            if (!isHttpUrl(url)) {
+                                message = "Please enter a valid HTTP or HTTPS URL."
                                 metadata = null
+                                formatResult = null
+                                selectedFormat = null
                                 return@Button
                             }
 
                             scope.launch {
                                 loading = true
                                 metadata = null
+                                formatResult = null
+                                selectedFormat = null
                                 message = ""
 
                                 try {
-                                    metadata =
-                                        fetchVideoMetadata(url)
+                                    if (isSupportedYoutubeUrl(url)) {
+                                        metadata = fetchVideoMetadata(url)
 
-                                    message =
-                                        "Video information fetched successfully."
+                                        message =
+                                            "Video information fetched successfully. Download formats are not provided by this metadata service."
+                                    } else {
+                                        val result =
+                                            fetchDirectMediaFormats(url)
 
+                                        formatResult = result
+
+                                        if (result.success &&
+                                            result.formats.isNotEmpty()
+                                        ) {
+                                            selectedFormat =
+                                                result.formats.first()
+
+                                            message =
+                                                "Media format detected successfully."
+                                        } else {
+                                            message =
+                                                result.errorMessage
+                                                    ?: "No supported media format found."
+                                        }
+                                    }
                                 } catch (e: Exception) {
                                     message =
                                         e.message
-                                            ?: "Unable to fetch video information."
+                                            ?: "Unable to inspect this URL."
                                 } finally {
                                     loading = false
                                 }
@@ -324,16 +385,19 @@ fun UltraDownloaderScreen() {
                                 color = Color.White,
                                 strokeWidth = 2.dp
                             )
+
                             Spacer(Modifier.width(10.dp))
-                            Text("Fetching information...")
+                            Text("Checking media...")
                         } else {
                             Icon(
                                 Icons.Default.Search,
                                 contentDescription = null
                             )
+
                             Spacer(Modifier.width(8.dp))
+
                             Text(
-                                "Fetch Video Information",
+                                "Fetch Media Information",
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -391,8 +455,88 @@ fun UltraDownloaderScreen() {
                         Spacer(Modifier.height(12.dp))
 
                         Text(
-                            "Metadata retrieved. Available download " +
-                                "formats require a separate supported source.",
+                            "Metadata retrieved. Available video resolutions require a separate supported format source.",
+                            color = Muted,
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    formatResult?.takeIf {
+                        it.success && it.formats.isNotEmpty()
+                    }?.let { result ->
+
+                        Spacer(Modifier.height(20.dp))
+
+                        HorizontalDivider(
+                            color = Muted.copy(alpha = 0.3f)
+                        )
+
+                        Spacer(Modifier.height(16.dp))
+
+                        Text(
+                            "AVAILABLE MEDIA FORMAT",
+                            color = Purple,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        Spacer(Modifier.height(12.dp))
+
+                        Box {
+                            OutlinedButton(
+                                onClick = {
+                                    formatMenuExpanded = true
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(
+                                    selectedFormat?.let {
+                                        "${it.label} - ${it.formattedFileSize}"
+                                    } ?: "Select format",
+                                    color = Color.White
+                                )
+
+                                Spacer(Modifier.weight(1f))
+
+                                Icon(
+                                    Icons.Default.ArrowDropDown,
+                                    contentDescription = "Select format"
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = formatMenuExpanded,
+                                onDismissRequest = {
+                                    formatMenuExpanded = false
+                                }
+                            ) {
+                                result.formats.forEach { format ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "${format.label} - ${format.formattedFileSize}"
+                                            )
+                                        },
+                                        onClick = {
+                                            selectedFormat = format
+                                            formatMenuExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+
+                        Text(
+                            "Source: ${result.sourceName}",
+                            color = Muted,
+                            fontSize = 12.sp
+                        )
+
+                        Text(
+                            "Format detected. Download functionality will be added separately.",
                             color = Muted,
                             fontSize = 12.sp
                         )
@@ -405,10 +549,11 @@ fun UltraDownloaderScreen() {
 
                 Text(
                     message,
-                    color = if (metadata != null)
-                        Color(0xFF65D69A)
-                    else
-                        Color(0xFFFFB86C),
+                    color = if (
+                        metadata != null ||
+                        formatResult?.success == true
+                    ) Color(0xFF65D69A)
+                    else Color(0xFFFFB86C),
                     fontSize = 12.sp
                 )
             }
@@ -455,7 +600,7 @@ fun UltraDownloaderScreen() {
                 "Pause, resume and manage downloads"
             )
 
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(28.dp))
 
             HorizontalDivider(color = SurfaceDark)
 
