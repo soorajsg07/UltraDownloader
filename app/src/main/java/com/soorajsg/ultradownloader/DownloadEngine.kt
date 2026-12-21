@@ -114,7 +114,7 @@ class DownloadEngine(context: Context) {
                 totalBytes > 0L
 
             val disposition = connection.getHeaderField("Content-Disposition").orEmpty()
-            val fromHeader = Regex("filename\\\\*?=(?:UTF-8''|")?([^;"]+)", RegexOption.IGNORE_CASE)
+            val fromHeader = Regex("""filename\*?=(?:UTF-8''|")?([^;"]+)""", RegexOption.IGNORE_CASE)
                 .find(disposition)?.groupValues?.get(1)?.trim('"')
                 ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
             val pathName = Uri.parse(finalUrl).lastPathSegment
