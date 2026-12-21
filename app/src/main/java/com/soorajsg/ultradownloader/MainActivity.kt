@@ -1,11 +1,7 @@
-
 package com.soorajsg.ultradownloader
 
-import android.graphics.Bitmap
 import android.app.DownloadManager
-import android.content.Context
-import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.delay
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
@@ -28,7 +24,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -47,6 +45,7 @@ data class VideoMetadata(
 )
 
 class MainActivity : ComponentActivity() {
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -74,6 +73,7 @@ private fun isSupportedYoutubeUrl(value: String): Boolean {
              host == "m.youtube.com" ||
              host == "youtu.be") &&
             !uri.path.isNullOrBlank()
+
     } catch (e: Exception) {
         false
     }
@@ -82,8 +82,10 @@ private fun isSupportedYoutubeUrl(value: String): Boolean {
 private fun isHttpUrl(value: String): Boolean {
     return try {
         val uri = Uri.parse(value.trim())
+
         (uri.scheme == "https" || uri.scheme == "http") &&
             !uri.host.isNullOrBlank()
+
     } catch (e: Exception) {
         false
     }
@@ -125,6 +127,7 @@ private suspend fun fetchVideoMetadata(
         val thumbnailUrl = json.optString("thumbnail_url")
 
         val thumbnail = if (thumbnailUrl.isNotBlank()) {
+
             try {
                 val imageConnection =
                     URL(thumbnailUrl).openConnection()
@@ -140,9 +143,11 @@ private suspend fun fetchVideoMetadata(
                 } finally {
                     imageConnection.disconnect()
                 }
+
             } catch (e: Exception) {
                 null
             }
+
         } else {
             null
         }
@@ -161,6 +166,7 @@ private suspend fun fetchVideoMetadata(
 private suspend fun fetchDirectMediaFormats(
     mediaUrl: String
 ): FormatInfoResult {
+
     return DirectMediaFormatProvider()
         .getAvailableFormats(mediaUrl)
 }
@@ -174,8 +180,13 @@ fun UltraDownloaderScreen() {
         mutableStateOf<VideoMetadata?>(null)
     }
 
-    var loading by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("") }
+    var loading by remember {
+        mutableStateOf(false)
+    }
+
+    var message by remember {
+        mutableStateOf("")
+    }
 
     var formatResult by remember {
         mutableStateOf<FormatInfoResult?>(null)
@@ -190,24 +201,52 @@ fun UltraDownloaderScreen() {
     }
 
     val scope = rememberCoroutineScope()
-    
-val context = LocalContext.current
 
-val downloadController = remember(context) {
-    DownloadController(context)
-}
+    val context = LocalContext.current
 
-var activeDownloadId by remember {
-    mutableStateOf<Long?>(null)
-}
+    val downloadController = remember(context) {
+        DownloadController(context)
+    }
 
-var downloadProgress by remember {
-    mutableStateOf<DownloadProgress?>(null)
-}
+    var activeDownloadId by remember {
+        mutableStateOf<Long?>(null)
+    }
+
+    var downloadProgress by remember {
+        mutableStateOf<DownloadProgress?>(null)
+    }
+
+    // AUTOMATIC DOWNLOAD PROGRESS MONITORING
+
+    LaunchedEffect(activeDownloadId) {
+
+        val downloadId =
+            activeDownloadId ?: return@LaunchedEffect
+
+        while (true) {
+
+            val progress =
+                downloadController.getProgress(downloadId)
+
+            downloadProgress = progress
+
+            if (
+                progress == null ||
+                progress.status == DownloadManager.STATUS_SUCCESSFUL ||
+                progress.status == DownloadManager.STATUS_FAILED
+            ) {
+                break
+            }
+
+            delay(500)
+        }
+    }
+
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = Background
     ) {
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -217,9 +256,12 @@ var downloadProgress by remember {
 
             Spacer(Modifier.height(28.dp))
 
+            // HEADER
+
             Row(
                 verticalAlignment = Alignment.CenterVertically
             ) {
+
                 Icon(
                     Icons.Default.Downloading,
                     contentDescription = null,
@@ -230,6 +272,7 @@ var downloadProgress by remember {
                 Spacer(Modifier.width(10.dp))
 
                 Column {
+
                     Text(
                         "UltraDownloader",
                         fontSize = 23.sp,
@@ -247,9 +290,12 @@ var downloadProgress by remember {
 
                 Spacer(Modifier.weight(1f))
 
-                IconButton(onClick = {
-                    message = "Settings coming soon"
-                }) {
+                IconButton(
+                    onClick = {
+                        message = "Settings coming soon"
+                    }
+                ) {
+
                     Icon(
                         Icons.Default.Settings,
                         contentDescription = "Settings",
@@ -275,6 +321,8 @@ var downloadProgress by remember {
 
             Spacer(Modifier.height(28.dp))
 
+            // MEDIA URL CARD
+
             Card(
                 colors = CardDefaults.cardColors(
                     containerColor = SurfaceDark
@@ -282,7 +330,10 @@ var downloadProgress by remember {
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(Modifier.padding(18.dp)) {
+
+                Column(
+                    Modifier.padding(18.dp)
+                ) {
 
                     Text(
                         "MEDIA URL",
@@ -297,6 +348,7 @@ var downloadProgress by remember {
                     OutlinedTextField(
                         value = url,
                         onValueChange = {
+
                             url = it
                             metadata = null
                             formatResult = null
@@ -309,20 +361,27 @@ var downloadProgress by remember {
                             Text("Paste media link here")
                         },
                         leadingIcon = {
+
                             Icon(
                                 Icons.Default.Link,
                                 contentDescription = null
                             )
                         },
                         trailingIcon = {
+
                             if (url.isNotEmpty()) {
-                                IconButton(onClick = {
-                                    url = ""
-                                    metadata = null
-                                    formatResult = null
-                                    selectedFormat = null
-                                    message = ""
-                                }) {
+
+                                IconButton(
+                                    onClick = {
+
+                                        url = ""
+                                        metadata = null
+                                        formatResult = null
+                                        selectedFormat = null
+                                        message = ""
+                                    }
+                                ) {
+
                                     Icon(
                                         Icons.Default.Clear,
                                         contentDescription = "Clear URL"
@@ -336,19 +395,29 @@ var downloadProgress by remember {
 
                     Spacer(Modifier.height(16.dp))
 
+                    // FETCH MEDIA BUTTON
+
                     Button(
                         onClick = {
-                            if (loading) return@Button
+
+                            if (loading) {
+                                return@Button
+                            }
 
                             if (!isHttpUrl(url)) {
-                                message = "Please enter a valid HTTP or HTTPS URL."
+
+                                message =
+                                    "Please enter a valid HTTP or HTTPS URL."
+
                                 metadata = null
                                 formatResult = null
                                 selectedFormat = null
+
                                 return@Button
                             }
 
                             scope.launch {
+
                                 loading = true
                                 metadata = null
                                 formatResult = null
@@ -356,36 +425,49 @@ var downloadProgress by remember {
                                 message = ""
 
                                 try {
+
                                     if (isSupportedYoutubeUrl(url)) {
-                                        metadata = fetchVideoMetadata(url)
+
+                                        metadata =
+                                            fetchVideoMetadata(url)
 
                                         message =
                                             "Video information fetched successfully. Download formats are not provided by this metadata service."
+
                                     } else {
+
                                         val result =
                                             fetchDirectMediaFormats(url)
 
                                         formatResult = result
 
-                                        if (result.success &&
+                                        if (
+                                            result.success &&
                                             result.formats.isNotEmpty()
                                         ) {
+
                                             selectedFormat =
                                                 result.formats.first()
 
                                             message =
                                                 "Media format detected successfully."
+
                                         } else {
+
                                             message =
                                                 result.errorMessage
                                                     ?: "No supported media format found."
                                         }
                                     }
+
                                 } catch (e: Exception) {
+
                                     message =
                                         e.message
                                             ?: "Unable to inspect this URL."
+
                                 } finally {
+
                                     loading = false
                                 }
                             }
@@ -396,7 +478,9 @@ var downloadProgress by remember {
                             .height(52.dp),
                         shape = RoundedCornerShape(12.dp)
                     ) {
+
                         if (loading) {
+
                             CircularProgressIndicator(
                                 modifier = Modifier.size(22.dp),
                                 color = Color.White,
@@ -404,8 +488,11 @@ var downloadProgress by remember {
                             )
 
                             Spacer(Modifier.width(10.dp))
+
                             Text("Checking media...")
+
                         } else {
+
                             Icon(
                                 Icons.Default.Search,
                                 contentDescription = null
@@ -420,7 +507,10 @@ var downloadProgress by remember {
                         }
                     }
 
+                    // YOUTUBE VIDEO INFORMATION
+
                     metadata?.let { video ->
+
                         Spacer(Modifier.height(20.dp))
 
                         HorizontalDivider(
@@ -439,6 +529,7 @@ var downloadProgress by remember {
                         Spacer(Modifier.height(12.dp))
 
                         video.thumbnail?.let { bitmap ->
+
                             Image(
                                 bitmap = bitmap.asImageBitmap(),
                                 contentDescription = "Video thumbnail",
@@ -478,6 +569,8 @@ var downloadProgress by remember {
                         )
                     }
 
+                    // AVAILABLE MEDIA FORMATS
+
                     formatResult?.takeIf {
                         it.success && it.formats.isNotEmpty()
                     }?.let { result ->
@@ -500,6 +593,7 @@ var downloadProgress by remember {
                         Spacer(Modifier.height(12.dp))
 
                         Box {
+
                             OutlinedButton(
                                 onClick = {
                                     formatMenuExpanded = true
@@ -507,6 +601,7 @@ var downloadProgress by remember {
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
+
                                 Text(
                                     selectedFormat?.let {
                                         "${it.label} - ${it.formattedFileSize}"
@@ -528,7 +623,9 @@ var downloadProgress by remember {
                                     formatMenuExpanded = false
                                 }
                             ) {
+
                                 result.formats.forEach { format ->
+
                                     DropdownMenuItem(
                                         text = {
                                             Text(
@@ -536,6 +633,7 @@ var downloadProgress by remember {
                                             )
                                         },
                                         onClick = {
+
                                             selectedFormat = format
                                             formatMenuExpanded = false
                                         }
@@ -552,53 +650,68 @@ var downloadProgress by remember {
                             fontSize = 12.sp
                         )
 
-                       Spacer(Modifier.height(16.dp))
+                        Spacer(Modifier.height(16.dp))
 
-Button(
-    onClick = {
-        val format = selectedFormat
+                        // DOWNLOAD NOW BUTTON
 
-        if (format == null) {
-            message = "Please select a media format."
-            return@Button
-        }
+                        Button(
+                            onClick = {
 
-        try {
-            val downloadId =
-                downloadController.startDownload(format)
+                                val format = selectedFormat
 
-            activeDownloadId = downloadId
-            downloadProgress = null
+                                if (format == null) {
 
-            message = "Download started successfully."
+                                    message =
+                                        "Please select a media format."
 
-        } catch (e: Exception) {
-            message = e.message ?: "Unable to start download."
-        }
-    },
-    enabled = selectedFormat != null,
-    modifier = Modifier
-        .fillMaxWidth()
-        .height(50.dp),
-    shape = RoundedCornerShape(12.dp)
-) {
-    Icon(
-        Icons.Default.Download,
-        contentDescription = null
-    )
+                                    return@Button
+                                }
 
-    Spacer(Modifier.width(8.dp))
+                                try {
 
-    Text(
-        "Download Now",
-        fontWeight = FontWeight.Bold
-    )
-}
+                                    val downloadId =
+                                        downloadController.startDownload(format)
+
+                                    activeDownloadId = downloadId
+                                    downloadProgress = null
+
+                                    message =
+                                        "Download started successfully."
+
+                                } catch (e: Exception) {
+
+                                    message =
+                                        e.message
+                                            ?: "Unable to start download."
+                                }
+                            },
+                            enabled = selectedFormat != null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+
+                            Icon(
+                                Icons.Default.Download,
+                                contentDescription = null
+                            )
+
+                            Spacer(Modifier.width(8.dp))
+
+                            Text(
+                                "Download Now",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
 
+            // STATUS MESSAGE
+
             if (message.isNotEmpty()) {
+
                 Spacer(Modifier.height(12.dp))
 
                 Text(
@@ -612,7 +725,90 @@ Button(
                 )
             }
 
+            // DOWNLOAD PROGRESS CARD
+
+            if (activeDownloadId != null) {
+
+                downloadProgress?.let { progress ->
+
+                    Spacer(Modifier.height(16.dp))
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = SurfaceDark
+                        ),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+
+                        Column(
+                            modifier = Modifier.padding(16.dp)
+                        ) {
+
+                            Text(
+                                "DOWNLOAD PROGRESS",
+                                color = Purple,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+
+                            Spacer(Modifier.height(12.dp))
+
+                            LinearProgressIndicator(
+                                progress = {
+                                    progress.percentage / 100f
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = Purple,
+                                trackColor = Background
+                            )
+
+                            Spacer(Modifier.height(8.dp))
+
+                            Text(
+                                "${progress.percentage}% completed",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+
+                            Text(
+                                "${progress.downloadedBytes / 1024} KB / " +
+                                    "${if (progress.totalBytes > 0) progress.totalBytes / 1024 else "Unknown"} KB",
+                                color = Muted,
+                                fontSize = 12.sp
+                            )
+
+                            if (
+                                progress.status ==
+                                DownloadManager.STATUS_SUCCESSFUL
+                            ) {
+
+                                Text(
+                                    "Download completed successfully!",
+                                    color = Color(0xFF65D69A),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            if (
+                                progress.status ==
+                                DownloadManager.STATUS_FAILED
+                            ) {
+
+                                Text(
+                                    "Download failed. Please try again.",
+                                    color = Color(0xFFFF6B6B),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             Spacer(Modifier.height(28.dp))
+
+            // DOWNLOAD FEATURES
 
             Text(
                 "DOWNLOAD FEATURES",
@@ -658,20 +854,44 @@ Button(
 
             HorizontalDivider(color = SurfaceDark)
 
+            // BOTTOM NAVIGATION
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 16.dp),
                 horizontalArrangement = Arrangement.SpaceAround
             ) {
-                BottomItem(Icons.Default.Home, "Home", true)
-                BottomItem(Icons.Default.Download, "Downloads", false)
-                BottomItem(Icons.Default.History, "History", false)
-                BottomItem(Icons.Default.MoreHoriz, "More", false)
+
+                BottomItem(
+                    Icons.Default.Home,
+                    "Home",
+                    true
+                )
+
+                BottomItem(
+                    Icons.Default.Download,
+                    "Downloads",
+                    false
+                )
+
+                BottomItem(
+                    Icons.Default.History,
+                    "History",
+                    false
+                )
+
+                BottomItem(
+                    Icons.Default.MoreHoriz,
+                    "More",
+                    false
+                )
             }
         }
     }
 }
+
+// FEATURE CARD
 
 @Composable
 fun FeatureCard(
@@ -679,6 +899,7 @@ fun FeatureCard(
     title: String,
     subtitle: String
 ) {
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -689,6 +910,7 @@ fun FeatureCard(
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+
         Icon(
             icon,
             contentDescription = null,
@@ -699,6 +921,7 @@ fun FeatureCard(
         Spacer(Modifier.width(14.dp))
 
         Column {
+
             Text(
                 title,
                 color = Color.White,
@@ -715,15 +938,19 @@ fun FeatureCard(
     }
 }
 
+// BOTTOM NAVIGATION ITEM
+
 @Composable
 fun BottomItem(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     selected: Boolean
 ) {
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+
         Icon(
             icon,
             contentDescription = label,
