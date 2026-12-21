@@ -1,3 +1,4 @@
+
 package com.soorajsg.ultradownloader
 
 import android.app.DownloadManager
@@ -21,10 +22,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -127,7 +128,6 @@ private suspend fun fetchVideoMetadata(
         val thumbnailUrl = json.optString("thumbnail_url")
 
         val thumbnail = if (thumbnailUrl.isNotBlank()) {
-
             try {
                 val imageConnection =
                     URL(thumbnailUrl).openConnection()
@@ -166,9 +166,18 @@ private suspend fun fetchVideoMetadata(
 private suspend fun fetchDirectMediaFormats(
     mediaUrl: String
 ): FormatInfoResult {
-
     return DirectMediaFormatProvider()
         .getAvailableFormats(mediaUrl)
+}
+
+private fun formatDownloadSpeed(bytesPerSecond: Long): String {
+    return when {
+        bytesPerSecond >= 1024L * 1024L ->
+            "%.2f MB/s".format(bytesPerSecond / (1024.0 * 1024.0))
+
+        else ->
+            "%.1f KB/s".format(bytesPerSecond / 1024.0)
+    }
 }
 
 @Composable
@@ -201,7 +210,6 @@ fun UltraDownloaderScreen() {
     }
 
     val scope = rememberCoroutineScope()
-
     val context = LocalContext.current
 
     val downloadController = remember(context) {
@@ -216,12 +224,21 @@ fun UltraDownloaderScreen() {
         mutableStateOf<DownloadProgress?>(null)
     }
 
-    // AUTOMATIC DOWNLOAD PROGRESS MONITORING
+    var downloadSpeed by remember {
+        mutableLongStateOf(0L)
+    }
+
+    // AUTOMATIC DOWNLOAD PROGRESS AND SPEED MONITORING
 
     LaunchedEffect(activeDownloadId) {
 
         val downloadId =
             activeDownloadId ?: return@LaunchedEffect
+
+        var previousBytes = -1L
+        var previousTime = System.currentTimeMillis()
+
+        downloadSpeed = 0L
 
         while (true) {
 
@@ -230,11 +247,37 @@ fun UltraDownloaderScreen() {
 
             downloadProgress = progress
 
+            if (progress == null) {
+                downloadSpeed = 0L
+                break
+            }
+
+            val currentTime = System.currentTimeMillis()
+
+            if (previousBytes >= 0L) {
+
+                val timeDifference =
+                    currentTime - previousTime
+
+                if (timeDifference > 0L) {
+
+                    val bytesDifference =
+                        progress.downloadedBytes - previousBytes
+
+                    downloadSpeed =
+                        (bytesDifference.coerceAtLeast(0L) * 1000L) /
+                        timeDifference
+                }
+            }
+
+            previousBytes = progress.downloadedBytes
+            previousTime = currentTime
+
             if (
-                progress == null ||
                 progress.status == DownloadManager.STATUS_SUCCESSFUL ||
                 progress.status == DownloadManager.STATUS_FAILED
             ) {
+                downloadSpeed = 0L
                 break
             }
 
@@ -295,7 +338,6 @@ fun UltraDownloaderScreen() {
                         message = "Settings coming soon"
                     }
                 ) {
-
                     Icon(
                         Icons.Default.Settings,
                         contentDescription = "Settings",
@@ -331,9 +373,7 @@ fun UltraDownloaderScreen() {
                 modifier = Modifier.fillMaxWidth()
             ) {
 
-                Column(
-                    Modifier.padding(18.dp)
-                ) {
+                Column(Modifier.padding(18.dp)) {
 
                     Text(
                         "MEDIA URL",
@@ -348,7 +388,6 @@ fun UltraDownloaderScreen() {
                     OutlinedTextField(
                         value = url,
                         onValueChange = {
-
                             url = it
                             metadata = null
                             formatResult = null
@@ -361,19 +400,15 @@ fun UltraDownloaderScreen() {
                             Text("Paste media link here")
                         },
                         leadingIcon = {
-
                             Icon(
                                 Icons.Default.Link,
                                 contentDescription = null
                             )
                         },
                         trailingIcon = {
-
                             if (url.isNotEmpty()) {
-
                                 IconButton(
                                     onClick = {
-
                                         url = ""
                                         metadata = null
                                         formatResult = null
@@ -381,7 +416,6 @@ fun UltraDownloaderScreen() {
                                         message = ""
                                     }
                                 ) {
-
                                     Icon(
                                         Icons.Default.Clear,
                                         contentDescription = "Clear URL"
@@ -405,7 +439,6 @@ fun UltraDownloaderScreen() {
                             }
 
                             if (!isHttpUrl(url)) {
-
                                 message =
                                     "Please enter a valid HTTP or HTTPS URL."
 
@@ -467,7 +500,6 @@ fun UltraDownloaderScreen() {
                                             ?: "Unable to inspect this URL."
 
                                 } finally {
-
                                     loading = false
                                 }
                             }
@@ -488,7 +520,6 @@ fun UltraDownloaderScreen() {
                             )
 
                             Spacer(Modifier.width(10.dp))
-
                             Text("Checking media...")
 
                         } else {
@@ -633,7 +664,6 @@ fun UltraDownloaderScreen() {
                                             )
                                         },
                                         onClick = {
-
                                             selectedFormat = format
                                             formatMenuExpanded = false
                                         }
@@ -660,10 +690,8 @@ fun UltraDownloaderScreen() {
                                 val format = selectedFormat
 
                                 if (format == null) {
-
                                     message =
                                         "Please select a media format."
-
                                     return@Button
                                 }
 
@@ -674,6 +702,7 @@ fun UltraDownloaderScreen() {
 
                                     activeDownloadId = downloadId
                                     downloadProgress = null
+                                    downloadSpeed = 0L
 
                                     message =
                                         "Download started successfully."
@@ -778,6 +807,17 @@ fun UltraDownloaderScreen() {
                                 fontSize = 12.sp
                             )
 
+                            Spacer(Modifier.height(8.dp))
+
+                            Text(
+                                "Speed: ${formatDownloadSpeed(downloadSpeed)}",
+                                color = Purple,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+
+                            Spacer(Modifier.height(8.dp))
+
                             if (
                                 progress.status ==
                                 DownloadManager.STATUS_SUCCESSFUL
@@ -854,8 +894,6 @@ fun UltraDownloaderScreen() {
 
             HorizontalDivider(color = SurfaceDark)
 
-            // BOTTOM NAVIGATION
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -863,35 +901,14 @@ fun UltraDownloaderScreen() {
                 horizontalArrangement = Arrangement.SpaceAround
             ) {
 
-                BottomItem(
-                    Icons.Default.Home,
-                    "Home",
-                    true
-                )
-
-                BottomItem(
-                    Icons.Default.Download,
-                    "Downloads",
-                    false
-                )
-
-                BottomItem(
-                    Icons.Default.History,
-                    "History",
-                    false
-                )
-
-                BottomItem(
-                    Icons.Default.MoreHoriz,
-                    "More",
-                    false
-                )
+                BottomItem(Icons.Default.Home, "Home", true)
+                BottomItem(Icons.Default.Download, "Downloads", false)
+                BottomItem(Icons.Default.History, "History", false)
+                BottomItem(Icons.Default.MoreHoriz, "More", false)
             }
         }
     }
 }
-
-// FEATURE CARD
 
 @Composable
 fun FeatureCard(
@@ -937,8 +954,6 @@ fun FeatureCard(
         }
     }
 }
-
-// BOTTOM NAVIGATION ITEM
 
 @Composable
 fun BottomItem(
