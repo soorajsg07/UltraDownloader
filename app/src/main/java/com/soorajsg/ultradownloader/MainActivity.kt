@@ -26,6 +26,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -184,6 +186,7 @@ private fun formatDownloadSpeed(bytesPerSecond: Long): String {
 fun UltraDownloaderScreen() {
 
     var url by remember { mutableStateOf("") }
+    var showMediaBrowser by remember { mutableStateOf(false) }
 
     var metadata by remember {
         mutableStateOf<VideoMetadata?>(null)
@@ -846,7 +849,43 @@ fun UltraDownloaderScreen() {
                 }
             }
 
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(20.dp))
+
+            Button(
+                onClick = { showMediaBrowser = true },
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(Icons.Default.Language, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Open Media Browser")
+            }
+
+            if (showMediaBrowser) {
+                Dialog(
+                    onDismissRequest = { showMediaBrowser = false },
+                    properties = DialogProperties(usePlatformDefaultWidth = false)
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = Background
+                    ) {
+                        MediaBrowserScreen(
+                            onClose = { showMediaBrowser = false },
+                            onUseMediaLink = { detectedUrl ->
+                                url = detectedUrl
+                                metadata = null
+                                formatResult = null
+                                selectedFormat = null
+                                message = "Detected media URL added. Tap Fetch Media Information to inspect it."
+                                showMediaBrowser = false
+                            }
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(20.dp))
 
             AdvancedDownloadsPanel(url = url)
 
