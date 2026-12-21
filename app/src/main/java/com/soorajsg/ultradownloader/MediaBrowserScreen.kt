@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -37,7 +38,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.MoreVert
@@ -72,6 +72,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
@@ -141,19 +142,18 @@ fun MediaBrowserScreen(
     val selectedUrls = remember { mutableStateListOf<String>() }
 
     val background = Color(0xFF0D0E14)
-    val toolbar = Color(0xFF34363B)
+    val toolbar = Color(0xFF414348)
     val dialogSurface = Color(0xFF414348)
     val purple = Color(0xFF9565F5)
     val muted = Color(0xFFB8BAC2)
     val teal = Color(0xFF80CBC4)
 
     var address by remember { mutableStateOf("") }
-    var pageTitle by remember { mutableStateOf("Google") }
+    var pageTitle by remember { mutableStateOf("Home") }
     var webView by remember { mutableStateOf<WebView?>(null) }
     var pageLoading by remember { mutableStateOf(false) }
     var showDetectedDialog by remember { mutableStateOf(false) }
     var moreMenuExpanded by remember { mutableStateOf(false) }
-    var tabMenuExpanded by remember { mutableStateOf(false) }
     var sortNewestFirst by remember { mutableStateOf(true) }
 
     val addDetected: (String, String) -> Unit = { raw, hint ->
@@ -176,6 +176,15 @@ fun MediaBrowserScreen(
             fun reportMediaUrl(value: String, mediaTag: String) {
                 handler.post { addDetected(value, mediaTag) }
             }
+
+            @JavascriptInterface
+            fun searchGoogle(query: String) {
+                handler.post {
+                    val target = "https://www.google.com/search?q=" + Uri.encode(query)
+                    address = target
+                    webView?.loadUrl(target)
+                }
+            }
         }
     }
 
@@ -194,9 +203,7 @@ fun MediaBrowserScreen(
                 var tag = (el.tagName || '').toUpperCase();
                 report(el.currentSrc || el.src, tag);
                 if (el.src) report(el.src, tag);
-                if (el.getAttribute && el.getAttribute('src')) {
-                  report(el.getAttribute('src'), tag);
-                }
+                if (el.getAttribute && el.getAttribute('src')) report(el.getAttribute('src'), tag);
               });
               document.querySelectorAll('a[download]').forEach(function(el) {
                 report(el.href, 'DOWNLOAD');
@@ -216,6 +223,39 @@ fun MediaBrowserScreen(
         })();
     """.trimIndent()
 
+    val offlineHomePage = """
+        <!doctype html>
+        <html>
+        <head>
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <style>
+            * { box-sizing: border-box; }
+            body { margin: 0; background: #111111; color: #eeeeee; font-family: Arial, sans-serif; }
+            .wrap { padding: 70px 24px; text-align: center; }
+            .logo { font-size: 48px; font-weight: 600; letter-spacing: -2px; margin: 20px 0 44px; }
+            .logo span:nth-child(4n+1) { color: #4285f4; }
+            .logo span:nth-child(4n+2) { color: #ea4335; }
+            .logo span:nth-child(4n+3) { color: #fbbc05; }
+            .logo span:nth-child(4n) { color: #34a853; }
+            .search { display: flex; border: 1px solid #555; border-radius: 30px; padding: 8px 14px; }
+            input { flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; color: white; font-size: 16px; padding: 10px; }
+            button { background: #c39a2f; color: #111; border: 0; border-radius: 22px; padding: 0 18px; font-size: 18px; }
+            .hint { color: #999; margin-top: 28px; font-size: 13px; }
+          </style>
+        </head>
+        <body>
+          <div class="wrap">
+            <div class="logo"><span>G</span><span>o</span><span>o</span><span>g</span><span>l</span><span>e</span></div>
+            <form class="search" onsubmit="event.preventDefault(); window.UltraMediaBridge.searchGoogle(document.getElementById('q').value);">
+              <input id="q" placeholder="Search the web">
+              <button type="submit">➜</button>
+            </form>
+            <div class="hint">Browse a website and play a media file.<br>Detected download links will appear in the download icon above.</div>
+          </div>
+        </body>
+        </html>
+    """.trimIndent()
+
     fun navigateToAddress() {
         val raw = address.trim()
         if (raw.isBlank()) return
@@ -229,132 +269,16 @@ fun MediaBrowserScreen(
         webView?.loadUrl(target)
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(background)
     ) {
-        // Browser toolbar: tab count, address/search, refresh, detected downloads and menu.
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(toolbar)
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box {
-                Box(
-                    modifier = Modifier
-                        .size(width = 34.dp, height = 40.dp)
-                        .clickable { tabMenuExpanded = true },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("1", color = Color.White, fontSize = 17.sp)
-                }
-                DropdownMenu(
-                    expanded = tabMenuExpanded,
-                    onDismissRequest = { tabMenuExpanded = false }
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("1 open tab") },
-                        onClick = { tabMenuExpanded = false }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Close browser") },
-                        onClick = {
-                            tabMenuExpanded = false
-                            onClose()
-                        }
-                    )
-                }
-            }
-
-            Spacer(Modifier.width(4.dp))
-
-            OutlinedTextField(
-                value = address,
-                onValueChange = { address = it },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-                placeholder = { Text("Search or enter website", fontSize = 14.sp) },
-                shape = RoundedCornerShape(28.dp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(onGo = { navigateToAddress() })
-            )
-
-            IconButton(
-                onClick = {
-                    if (address.isBlank()) {
-                        webView?.loadUrl("https://www.google.com")
-                    } else {
-                        webView?.reload()
-                    }
-                }
-            ) {
-                Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Color.White)
-            }
-
-            Box {
-                IconButton(onClick = { showDetectedDialog = true }) {
-                    Icon(Icons.Default.Download, contentDescription = "Detected downloads", tint = Color.White)
-                }
-                if (detectedLinks.isNotEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 2.dp, end = 2.dp)
-                            .size(19.dp)
-                            .background(Color(0xFFE53935), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            if (detectedLinks.size > 99) "99+" else detectedLinks.size.toString(),
-                            color = Color.White,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-
-            Box {
-                IconButton(onClick = { moreMenuExpanded = true }) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "Browser menu", tint = Color.White)
-                }
-                DropdownMenu(
-                    expanded = moreMenuExpanded,
-                    onDismissRequest = { moreMenuExpanded = false }
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("Home") },
-                        onClick = {
-                            moreMenuExpanded = false
-                            address = ""
-                            webView?.loadUrl("https://www.google.com")
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Clear detected links") },
-                        onClick = {
-                            moreMenuExpanded = false
-                            detectedLinks.clear()
-                            selectedUrls.clear()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Close browser") },
-                        onClick = {
-                            moreMenuExpanded = false
-                            onClose()
-                        }
-                    )
-                }
-            }
-        }
-
-        // Main website area.
+        // Web content is deliberately placed behind the Compose toolbar.
         AndroidView(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(0f),
             factory = { ctx ->
                 WebView(ctx).apply {
                     setBackgroundColor(android.graphics.Color.BLACK)
@@ -398,38 +322,176 @@ fun MediaBrowserScreen(
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
                             pageLoading = false
-                            if (!url.isNullOrBlank() && url != "about:blank") address = url
+                            if (!url.isNullOrBlank() && url != "about:blank" && url != "data:text/html") address = url
                             if (!view?.title.isNullOrBlank()) pageTitle = view?.title ?: pageTitle
                             view?.evaluateJavascript(scanScript, null)
                         }
+
+                        override fun onReceivedError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            error: WebResourceError?
+                        ) {
+                            super.onReceivedError(view, request, error)
+                            if (request?.isForMainFrame == true) {
+                                pageLoading = false
+                                view?.loadDataWithBaseURL(
+                                    "https://www.google.com/",
+                                    offlineHomePage,
+                                    "text/html",
+                                    "UTF-8",
+                                    null
+                                )
+                            }
+                        }
                     }
 
-                    loadUrl("https://www.google.com")
+                    loadDataWithBaseURL(
+                        "https://www.google.com/",
+                        offlineHomePage,
+                        "text/html",
+                        "UTF-8",
+                        null
+                    )
                 }
             },
-            update = { webView = it }
+            update = { view ->
+                if (webView !== view) webView = view
+            }
         )
 
-        // Compact status line; the complete detected-file list opens from the toolbar icon.
-        Row(
+        // Compose browser controls are layered above the WebView.
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .background(background)
-                .padding(horizontal = 14.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .fillMaxSize()
+                .zIndex(1f)
         ) {
-            Text(
-                if (pageLoading) "Loading…" else pageTitle,
-                color = muted,
-                fontSize = 11.sp,
-                modifier = Modifier.weight(1f),
-                maxLines = 1
-            )
-            Text(
-                "Detected: ${detectedLinks.size}",
-                color = if (detectedLinks.isEmpty()) muted else teal,
-                fontSize = 11.sp
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(toolbar)
+                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 34.dp, height = 40.dp)
+                        .clickable { },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("1", color = Color.White, fontSize = 17.sp)
+                }
+
+                Spacer(Modifier.width(4.dp))
+
+                OutlinedTextField(
+                    value = address,
+                    onValueChange = { address = it },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    placeholder = { Text("Search", fontSize = 14.sp) },
+                    shape = RoundedCornerShape(28.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = { navigateToAddress() })
+                )
+
+                IconButton(
+                    onClick = {
+                        if (address.isBlank()) {
+                            webView?.loadDataWithBaseURL("https://www.google.com/", offlineHomePage, "text/html", "UTF-8", null)
+                        } else {
+                            webView?.reload()
+                        }
+                    }
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Color.White)
+                }
+
+                Box {
+                    IconButton(onClick = { showDetectedDialog = true }) {
+                        Icon(Icons.Default.Download, contentDescription = "Detected downloads", tint = Color.White)
+                    }
+                    if (detectedLinks.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 2.dp, end = 2.dp)
+                                .size(19.dp)
+                                .background(Color(0xFFE53935), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                if (detectedLinks.size > 99) "99+" else detectedLinks.size.toString(),
+                                color = Color.White,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                Box {
+                    var menuExpanded by remember { mutableStateOf(false) }
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Browser menu", tint = Color.White)
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Home") },
+                            onClick = {
+                                menuExpanded = false
+                                address = ""
+                                webView?.loadDataWithBaseURL("https://www.google.com/", offlineHomePage, "text/html", "UTF-8", null)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Clear detected links") },
+                            onClick = {
+                                menuExpanded = false
+                                detectedLinks.clear()
+                                selectedUrls.clear()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Close browser") },
+                            onClick = {
+                                menuExpanded = false
+                                onClose()
+                            }
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xCC0D0E14))
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    when {
+                        pageLoading -> "Loading…"
+                        pageTitle.isNotBlank() -> pageTitle
+                        else -> "Browse and play media"
+                    },
+                    color = muted,
+                    fontSize = 11.sp,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1
+                )
+                Text(
+                    "Detected: ${detectedLinks.size}",
+                    color = if (detectedLinks.isEmpty()) muted else teal,
+                    fontSize = 11.sp
+                )
+            }
         }
     }
 
@@ -474,7 +536,7 @@ fun MediaBrowserScreen(
                             fontSize = 13.sp
                         )
                         TextButton(onClick = { selectedUrls.clear() }) {
-                            Text("RESET", color = Color(0xFF80CBC4))
+                            Text("RESET", color = teal)
                         }
                     }
 
@@ -487,15 +549,11 @@ fun MediaBrowserScreen(
                             }
                         )
                         Text("Select files to download", color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                        Text(
-                            "Select all",
-                            color = if (downloadable.isEmpty()) Color.Gray else muted,
-                            fontSize = 11.sp
-                        )
+                        Text("Select all", color = if (downloadable.isEmpty()) Color.Gray else muted, fontSize = 11.sp)
                     }
 
                     Text(
-                        "Preview a media link before downloading. Some streaming playlists, fragments and protected streams are not standalone files.",
+                        "Preview a media link before downloading. Streaming fragments and protected streams may not be standalone files.",
                         color = Color(0xFFFFAB80),
                         fontSize = 11.sp
                     )
@@ -530,25 +588,10 @@ fun MediaBrowserScreen(
                                 )
                                 Column(Modifier.weight(1f)) {
                                     Text(item.type, color = Color(0xFFBDBDBD), fontSize = 10.sp)
-                                    Text(
-                                        item.fileName,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.sp,
-                                        maxLines = 1
-                                    )
-                                    Text(
-                                        item.url,
-                                        color = Color(0xFFBDBDBD),
-                                        fontSize = 10.sp,
-                                        maxLines = 2
-                                    )
+                                    Text(item.fileName, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1)
+                                    Text(item.url, color = Color(0xFFBDBDBD), fontSize = 10.sp, maxLines = 2)
                                     if (!item.canDownload) {
-                                        Text(
-                                            "Detected, but not a standalone downloadable file",
-                                            color = Color(0xFFFFAB80),
-                                            fontSize = 10.sp
-                                        )
+                                        Text("Detected, but not a standalone downloadable file", color = Color(0xFFFFAB80), fontSize = 10.sp)
                                     }
                                 }
                                 Box {
@@ -573,9 +616,6 @@ fun MediaBrowserScreen(
                                                 itemMenuExpanded = false
                                                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                                 clipboard.setPrimaryClip(ClipData.newPlainText("Media link", item.url))
-                                            },
-                                            leadingIcon = {
-                                                Icon(Icons.Default.ContentCopy, contentDescription = null)
                                             }
                                         )
                                         if (item.canDownload) {
@@ -585,9 +625,6 @@ fun MediaBrowserScreen(
                                                     itemMenuExpanded = false
                                                     showDetectedDialog = false
                                                     onDownloadSelected(listOf(item.url))
-                                                },
-                                                leadingIcon = {
-                                                    Icon(Icons.Default.Download, contentDescription = null)
                                                 }
                                             )
                                         }
@@ -612,11 +649,7 @@ fun MediaBrowserScreen(
                         TextButton(
                             onClick = {
                                 sortNewestFirst = !sortNewestFirst
-                                val sorted = if (sortNewestFirst) {
-                                    detectedLinks.sortedByDescending { it.type }
-                                } else {
-                                    detectedLinks.sortedBy { it.type }
-                                }
+                                val sorted = if (sortNewestFirst) detectedLinks.toList().reversed() else detectedLinks.toList().sortedBy { it.fileName }
                                 detectedLinks.clear()
                                 detectedLinks.addAll(sorted)
                             }
@@ -644,11 +677,12 @@ fun MediaBrowserScreen(
         }
     }
 
-    DisposableEffect(webView) {
+    DisposableEffect(Unit) {
         onDispose {
             webView?.stopLoading()
             webView?.removeJavascriptInterface("UltraMediaBridge")
             webView?.destroy()
+            webView = null
         }
     }
 }
