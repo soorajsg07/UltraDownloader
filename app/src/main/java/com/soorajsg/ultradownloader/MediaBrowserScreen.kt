@@ -39,7 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,7 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import kotlinx.coroutines.delay
+import androidx.compose.runtime.onDispose
 
 private data class DetectedMediaLink(
     val url: String,
@@ -254,7 +254,7 @@ fun MediaBrowserScreen(
                             view?.evaluateJavascript(scanScript, null)
                         }
                     }
-                    loadUrl("https://")
+                    loadUrl("about:blank")
                 }
             },
             update = { webView = it }
@@ -319,7 +319,11 @@ fun MediaBrowserScreen(
         }
     }
 
-    LaunchedEffect(webView) {
-        // The browser view owns its navigation lifecycle while this screen is visible.
+    DisposableEffect(webView) {
+        onDispose {
+            webView?.stopLoading()
+            webView?.removeJavascriptInterface("UltraMediaBridge")
+            webView?.destroy()
+        }
     }
 }
