@@ -4,9 +4,6 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.webkit.MimeTypeMap
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
@@ -29,10 +26,14 @@ data class DownloadTask(
     val downloadedBytes: Long,
     val connections: Int,
     val state: TaskState,
-    val error: String? = null
+    val error: String? = null,
+    val etag: String? = null,
+    val lastModified: String? = null
 ) {
     val progress: Int
-        get() = if (totalBytes > 0L) ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100) else 0
+        get() = if (totalBytes > 0L) {
+            ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
+        } else 0
 }
 
 data class DownloadProbe(
@@ -41,7 +42,9 @@ data class DownloadProbe(
     val totalBytes: Long,
     val acceptsRanges: Boolean,
     val contentType: String?,
-    val finalUrl: String
+    val finalUrl: String,
+    val etag: String?,
+    val lastModified: String?
 )
 
 class DownloadEngine(context: Context) {
@@ -49,9 +52,9 @@ class DownloadEngine(context: Context) {
     private val root = File(app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "UltraDownloader")
     private val metadataDir = File(app.filesDir, "download_tasks")
     private val tasks = ConcurrentHashMap<String, DownloadTask>()
-    private val jobs = ConcurrentHashMap<String, MutableList<Future<*>>>()
-    private val cancelled = ConcurrentHashMap<String, AtomicBoolean>()
-    private val downloaded = ConcurrentHashMap<String, AtomicLong>()
+    private val jobs = ConcurrentHashMap<String, List<Future<*>>>()
+    private val tokens = ConcurrentHashMap<String, AtomicBoolean>()
+    private val byteCounters = ConcurrentHashMap<String, AtomicLong>()
     private val pool = Executors.newFixedThreadPool(32)
 
     init {
@@ -60,10 +63,21 @@ class DownloadEngine(context: Context) {
         restoreTasks()
     }
 
-    suspend fun inspect(rawUrl: String): DownloadProbe = withContext(Dispatchers.IO) {
-        val uri = Uri.parse(rawUrl.trim())
-        require((uri.scheme == "https" || uri.scheme == "http") && !uri.host.isNullOrBlank()) {
-            "Enter a valid HTTP or HTTPS media URL."
+    fun outputDirectory(): File = root
+
+    fun listTasks(): List<DownloadTask> = tasks.values.sortedByDescending { it.id }
+
+    fun completedFile(id: String): File? {
+        val task = tasks[id] ?: return null
+        return if (task.state == TaskState.COMPLETED) {
+            File(root, task.fileName).takeIf { it.exists() }
+        } else null
+    }
+
+    fun inspect(rawUrl: String): DownloadProbe {
+        val parsed = Uri.parse(rawUrl.trim())
+        require((parsed.scheme == "https" || parsed.scheme == "http") && !parsed.host.isNullOrBlank()) {
+            "Enter a valid HTTP or HTTPS URL."
         }
         val connection = (URL(rawUrl.trim()).openConnection() as HttpURLConnection).apply {
             requestMethod = "HEAD"
@@ -74,39 +88,59 @@ class DownloadEngine(context: Context) {
         }
         try {
             val code = connection.responseCode
-            require(code in 200..399) { "Server returned HTTP $code. This server may not allow HEAD requests." }
+            require(code in 200..399) {
+                "Server returned HTTP $code. The server may not allow media inspection."
+            }
             val finalUrl = connection.url.toString()
             val disposition = connection.getHeaderField("Content-Disposition").orEmpty()
-            val fromHeader = Regex("""filename\*?=(?:UTF-8''|")?([^;"]+)""", RegexOption.IGNORE_CASE)
+            val fromHeader = Regex("""filename\\*?=(?:UTF-8''|")?([^;"]+)""", RegexOption.IGNORE_CASE)
                 .find(disposition)?.groupValues?.get(1)?.trim('"')
+                ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
             val pathName = Uri.parse(finalUrl).lastPathSegment
-            val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(connection.contentType?.substringBefore(";"))
-            val safeName = (fromHeader ?: pathName ?: "download_${System.currentTimeMillis()}.${extension ?: "bin"}")
-                .substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_").take(120)
-                .ifBlank { "download_${System.currentTimeMillis()}.bin" }
+            val extension = MimeTypeMap.getSingleton()
+                .getExtensionFromMimeType(connection.contentType?.substringBefore(";"))
+            val generatedName = "download_${System.currentTimeMillis()}.${extension ?: "bin"}"
+            val candidate = fromHeader ?: pathName ?: generatedName
+            val safeName = candidate.substringAfterLast('/')
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .take(120)
+                .ifBlank { generatedName }
             DownloadProbe(
                 url = rawUrl.trim(),
                 fileName = safeName,
                 totalBytes = connection.getHeaderFieldLong("Content-Length", -1L),
-                acceptsRanges = connection.getHeaderField("Accept-Ranges")?.contains("bytes", true) == true,
+                acceptsRanges = connection.getHeaderField("Accept-Ranges")
+                    ?.contains("bytes", ignoreCase = true) == true,
                 contentType = connection.contentType,
-                finalUrl = finalUrl
+                finalUrl = finalUrl,
+                etag = connection.getHeaderField("ETag")?.takeIf { it.isNotBlank() },
+                lastModified = connection.getHeaderField("Last-Modified")?.takeIf { it.isNotBlank() }
             )
         } finally {
             connection.disconnect()
         }
     }
 
+    @Synchronized
     fun enqueue(probe: DownloadProbe, requestedConnections: Int = 8): String {
         require(probe.acceptsRanges && probe.totalBytes > 0L) {
-            "This server does not advertise byte-range support or a known file size. Use the standard single-stream downloader instead."
+            "This server does not advertise byte-range support and a known file size. Use the standard downloader for this URL."
         }
         val id = UUID.randomUUID().toString()
         val count = minOf(requestedConnections.coerceIn(1, 32).toLong(), probe.totalBytes).toInt().coerceAtLeast(1)
-        val task = DownloadTask(id, probe.url, uniqueFileName(probe.fileName), probe.totalBytes, 0L, count, TaskState.QUEUED)
+        val task = DownloadTask(
+            id = id,
+            url = probe.finalUrl,
+            fileName = uniqueFileName(probe.fileName),
+            totalBytes = probe.totalBytes,
+            downloadedBytes = 0L,
+            connections = count,
+            state = TaskState.QUEUED,
+            etag = probe.etag,
+            lastModified = probe.lastModified
+        )
         tasks[id] = task
-        downloaded[id] = AtomicLong(0L)
-        cancelled[id] = AtomicBoolean(false)
+        byteCounters[id] = AtomicLong(0L)
         save(task)
         start(task)
         return id
@@ -116,136 +150,170 @@ class DownloadEngine(context: Context) {
     private fun start(task: DownloadTask) {
         val current = tasks[task.id] ?: return
         if (current.state == TaskState.RUNNING || current.state == TaskState.COMPLETED) return
-        val runToken = AtomicBoolean(false)
-        cancelled[task.id] = runToken
-        tasks[task.id] = current.copy(state = TaskState.RUNNING, error = null)
-        save(tasks.getValue(task.id))
+
+        val token = AtomicBoolean(false)
+        tokens[task.id] = token
         val partDir = File(root, "${task.id}.parts").apply { mkdirs() }
+        val initialBytes = partDir.listFiles()?.sumOf { it.length() } ?: 0L
+        byteCounters[task.id] = AtomicLong(initialBytes)
+        val running = current.copy(
+            state = TaskState.RUNNING,
+            downloadedBytes = initialBytes.coerceAtMost(current.totalBytes),
+            error = null
+        )
+        tasks[task.id] = running
+        save(running)
+
         val futures = mutableListOf<Future<*>>()
-        val segments = task.connections
-        repeat(segments) { index ->
-            val start = (task.totalBytes * index) / segments
-            val end = (task.totalBytes * (index + 1)) / segments - 1L
+        repeat(running.connections) { index ->
+            val startByte = (running.totalBytes * index) / running.connections
+            val endByte = (running.totalBytes * (index + 1)) / running.connections - 1L
             val part = File(partDir, "$index.part")
             futures += pool.submit {
                 try {
-                    fetchSegment(task, index, start, end, part)
+                    fetchSegment(running, startByte, endByte, part, token)
                 } catch (e: Exception) {
-                    if (!runToken.get()) fail(task.id, e.message ?: "Segment download failed")
+                    if (!token.get()) fail(running.id, e.message ?: "Segment download failed", token)
                 }
             }
         }
         jobs[task.id] = futures
+
         pool.submit {
-            futures.forEach { try { it.get() } catch (_: Exception) {} }
-            if (cancelled[task.id]?.get() == true) return@submit
+            futures.forEach { future ->
+                try { future.get() } catch (_: Exception) {}
+            }
+            if (token.get()) return@submit
             val latest = tasks[task.id] ?: return@submit
-            if (latest.state == TaskState.FAILED || latest.state == TaskState.PAUSED) return@submit
+            if (latest.state != TaskState.RUNNING) return@submit
             try {
-                val output = File(root, task.fileName)
+                val output = File(root, latest.fileName)
                 RandomAccessFile(output, "rw").use { target ->
-                    target.setLength(task.totalBytes)
-                    repeat(segments) { i ->
-                        val part = File(partDir, "$i.part")
+                    target.setLength(latest.totalBytes)
+                    repeat(latest.connections) { index ->
+                        val startByte = (latest.totalBytes * index) / latest.connections
+                        val endByte = (latest.totalBytes * (index + 1)) / latest.connections - 1L
+                        val part = File(partDir, "$index.part")
+                        val expectedLength = endByte - startByte + 1L
+                        require(part.exists() && part.length() == expectedLength) {
+                            "Segment ${index + 1} is incomplete. Resume the download to retry."
+                        }
+                        target.seek(startByte)
                         part.inputStream().use { input ->
-                            target.seek((task.totalBytes * i) / segments)
-                            run {
-                                val buffer = ByteArray(64 * 1024)
-                                while (true) {
-                                    val count = input.read(buffer)
-                                    if (count < 0) break
-                                    target.write(buffer, 0, count)
-                                }
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                val size = input.read(buffer)
+                                if (size < 0) break
+                                target.write(buffer, 0, size)
                             }
                         }
                     }
                 }
                 partDir.deleteRecursively()
-                update(task.id) { it.copy(downloadedBytes = task.totalBytes, state = TaskState.COMPLETED, error = null) }
+                update(task.id) {
+                    it.copy(downloadedBytes = it.totalBytes, state = TaskState.COMPLETED, error = null)
+                }
             } catch (e: Exception) {
-                fail(task.id, e.message ?: "Could not assemble downloaded file")
+                fail(task.id, e.message ?: "Could not assemble the downloaded file", token)
             }
         }
     }
 
-    private fun fetchSegment(task: DownloadTask, index: Int, start: Long, end: Long, part: File, runToken: AtomicBoolean) {
+    private fun fetchSegment(
+        task: DownloadTask,
+        startByte: Long,
+        endByte: Long,
+        part: File,
+        token: AtomicBoolean
+    ) {
         var offset = if (part.exists()) part.length() else 0L
-        if (offset > end - start + 1L) {
+        val segmentLength = endByte - startByte + 1L
+        if (offset > segmentLength) {
             part.delete()
             offset = 0L
         }
-        if (offset == end - start + 1L) return
+        if (offset == segmentLength) return
+
         val connection = (URL(task.url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 20000
             readTimeout = 30000
+            instanceFollowRedirects = true
             setRequestProperty("User-Agent", "UltraDownloader/1.0")
-            setRequestProperty("Range", "bytes=${start + offset}-$end")
+            setRequestProperty("Range", "bytes=${startByte + offset}-$endByte")
+            val validator = task.etag?.takeIf { !it.startsWith("W/") } ?: task.lastModified
+            if (validator != null) setRequestProperty("If-Range", validator)
         }
         try {
             val code = connection.responseCode
-            if (code != HttpURLConnection.HTTP_PARTIAL) {
-                throw IllegalStateException("Server stopped supporting byte ranges (HTTP $code).")
+            require(code == HttpURLConnection.HTTP_PARTIAL) {
+                "The server did not honour the byte-range request (HTTP $code). Multi-part download is unavailable for this URL."
+            }
+            val contentRange = connection.getHeaderField("Content-Range").orEmpty()
+            val match = Regex("""bytes (\\d+)-(\\d+)/(\\d+|\\*)""", RegexOption.IGNORE_CASE).find(contentRange)
+            require(match != null && match.groupValues[1].toLong() == startByte + offset &&
+                match.groupValues[2].toLong() <= endByte) {
+                "The server returned an unexpected byte range. Download stopped to protect file integrity."
+            }
+            val responseEtag = connection.getHeaderField("ETag")
+            if (task.etag != null && responseEtag != null && task.etag != responseEtag) {
+                throw IllegalStateException("The remote file changed since inspection. Start a new download.")
             }
             connection.inputStream.use { input ->
-                part.outputStream(true).use { output ->
+                part.outputStream( true ).use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
-                        if (runToken.get()) return
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        if (runToken.get()) return
-                        output.write(buffer, 0, count)
-                        addBytes(task.id, count.toLong())
+                        if (token.get()) return
+                        val size = input.read(buffer)
+                        if (size < 0) break
+                        if (token.get()) return
+                        output.write(buffer, 0, size)
+                        byteCounters.getOrPut(task.id) { AtomicLong(0L) }.addAndGet(size.toLong())
+                        update(task.id) { it.copy(downloadedBytes = byteCounters[task.id]?.get()?.coerceAtMost(it.totalBytes) ?: it.downloadedBytes) }
                     }
                 }
             }
-            if (part.length() != end - start + 1L) {
-                throw IllegalStateException("Segment $index was incomplete; resume and retry.")
+            require(part.length() == segmentLength) {
+                "A download segment ended early. Resume the task to continue."
             }
         } finally {
             connection.disconnect()
         }
     }
 
-    private fun addBytes(id: String, count: Long) {
-        val value = downloaded.getOrPut(id) { AtomicLong(tasks[id]?.downloadedBytes ?: 0L) }.addAndGet(count)
-        update(id) { it.copy(downloadedBytes = value.coerceAtMost(it.totalBytes)) }
-    }
-
     fun pause(id: String) {
-        cancelled.getOrPut(id) { AtomicBoolean(false) }.set(true)
-        jobs[id]?.forEach { it.cancel(true) }
+        tokens[id]?.set(true)
         update(id) { it.copy(state = TaskState.PAUSED) }
     }
 
     fun resume(id: String) {
         val task = tasks[id] ?: return
         if (task.state != TaskState.PAUSED && task.state != TaskState.FAILED) return
-        val partDir = File(root, "$id.parts")
-        val bytes = partDir.listFiles()?.sumOf { it.length() } ?: 0L
-        downloaded[id] = AtomicLong(bytes)
-        update(id) { it.copy(downloadedBytes = bytes, state = TaskState.QUEUED, error = null) }
-        start(tasks.getValue(id))
+        val previousJobs = jobs[id].orEmpty()
+        update(id) { it.copy(state = TaskState.QUEUED, error = null) }
+        Thread {
+            previousJobs.forEach { future -> runCatching { future.get() } }
+            val latest = tasks[id] ?: return@Thread
+            if (latest.state == TaskState.QUEUED) start(latest)
+        }.apply {
+            name = "UltraDownloader-Resume"
+            isDaemon = true
+            start()
+        }
     }
 
     fun cancel(id: String, deletePartial: Boolean = false) {
-        cancelled.getOrPut(id) { AtomicBoolean(false) }.set(true)
-        jobs[id]?.forEach { it.cancel(true) }
-        if (deletePartial) File(root, "$id.parts").deleteRecursively()
+        tokens[id]?.set(true)
         update(id) { it.copy(state = TaskState.CANCELLED) }
+        if (deletePartial) File(root, "$id.parts").deleteRecursively()
     }
 
-    fun listTasks(): List<DownloadTask> = tasks.values.sortedByDescending { it.id }
-
-    fun completedFile(id: String): File? {
-        val task = tasks[id] ?: return null
-        return if (task.state == TaskState.COMPLETED) File(root, task.fileName).takeIf { it.exists() } else null
-    }
-
-    private fun fail(id: String, message: String) {
+    @Synchronized
+    private fun fail(id: String, message: String, token: AtomicBoolean) {
+        token.set(true)
         update(id) { it.copy(state = TaskState.FAILED, error = message) }
     }
 
+    @Synchronized
     private fun update(id: String, transform: (DownloadTask) -> DownloadTask) {
         val next = tasks[id]?.let(transform) ?: return
         tasks[id] = next
@@ -257,41 +325,58 @@ class DownloadEngine(context: Context) {
         var index = 1
         while (File(root, candidate).exists()) {
             val base = name.substringBeforeLast('.', name)
-            val ext = name.substringAfterLast('.', "")
-            candidate = if (ext.isEmpty()) "$base ($index)" else "$base ($index).$ext"
+            val extension = name.substringAfterLast('.', "")
+            candidate = if (extension.isEmpty()) "$base ($index)" else "$base ($index).$extension"
             index++
         }
         return candidate
     }
 
     private fun save(task: DownloadTask) {
-        try {
+        runCatching {
             val json = JSONObject().apply {
-                put("id", task.id); put("url", task.url); put("fileName", task.fileName)
-                put("totalBytes", task.totalBytes); put("downloadedBytes", task.downloadedBytes)
-                put("connections", task.connections); put("state", task.state.name)
+                put("id", task.id)
+                put("url", task.url)
+                put("fileName", task.fileName)
+                put("totalBytes", task.totalBytes)
+                put("downloadedBytes", task.downloadedBytes)
+                put("connections", task.connections)
+                put("state", task.state.name)
                 put("error", task.error)
+                put("etag", task.etag)
+                put("lastModified", task.lastModified)
             }
             File(metadataDir, "${task.id}.json").writeText(json.toString())
-        } catch (_: Exception) {}
+        }
     }
 
     private fun restoreTasks() {
         metadataDir.listFiles { file -> file.extension == "json" }?.forEach { file ->
-            try {
-                val j = JSONObject(file.readText())
-                val state = runCatching { TaskState.valueOf(j.getString("state")) }.getOrDefault(TaskState.FAILED)
-                val restored = DownloadTask(
-                    id = j.getString("id"), url = j.getString("url"), fileName = j.getString("fileName"),
-                    totalBytes = j.getLong("totalBytes"), downloadedBytes = j.getLong("downloadedBytes"),
-                    connections = j.getInt("connections"), state = if (state == TaskState.RUNNING || state == TaskState.QUEUED) TaskState.PAUSED else state,
-                    error = j.optString("error").takeIf { it.isNotBlank() && it != "null" }
+            runCatching {
+                val json = JSONObject(file.readText())
+                val savedState = runCatching {
+                    TaskState.valueOf(json.getString("state"))
+                }.getOrDefault(TaskState.FAILED)
+                val restoredState = when (savedState) {
+                    TaskState.RUNNING, TaskState.QUEUED -> TaskState.PAUSED
+                    else -> savedState
+                }
+                val task = DownloadTask(
+                    id = json.getString("id"),
+                    url = json.getString("url"),
+                    fileName = json.getString("fileName"),
+                    totalBytes = json.getLong("totalBytes"),
+                    downloadedBytes = json.optLong("downloadedBytes", 0L),
+                    connections = json.getInt("connections"),
+                    state = restoredState,
+                    error = json.optString("error").takeIf { it.isNotBlank() && it != "null" },
+                    etag = json.optString("etag").takeIf { it.isNotBlank() && it != "null" },
+                    lastModified = json.optString("lastModified").takeIf { it.isNotBlank() && it != "null" }
                 )
-                tasks[restored.id] = restored
-                downloaded[restored.id] = AtomicLong(restored.downloadedBytes)
-                cancelled[restored.id] = AtomicBoolean(false)
-                if (restored.state == TaskState.PAUSED) save(restored)
-            } catch (_: Exception) {}
+                tasks[task.id] = task
+                byteCounters[task.id] = AtomicLong(task.downloadedBytes)
+                if (restoredState == TaskState.PAUSED) save(task)
+            }
         }
     }
 }
