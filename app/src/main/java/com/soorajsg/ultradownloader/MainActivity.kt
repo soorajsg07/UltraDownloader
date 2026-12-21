@@ -848,6 +848,10 @@ fun UltraDownloaderScreen() {
 
             Spacer(Modifier.height(28.dp))
 
+            AdvancedDownloadsPanel(url = url)
+
+            Spacer(Modifier.height(24.dp))
+
             // DOWNLOAD FEATURES
 
             Text(
@@ -870,8 +874,8 @@ fun UltraDownloaderScreen() {
 
             FeatureCard(
                 Icons.Default.HighQuality,
-                "High-quality media",
-                "Up to 4K where available"
+                "Direct media file downloads",
+                "Formats and quality depend on the supplied URL"
             )
 
             Spacer(Modifier.height(10.dp))
@@ -886,8 +890,8 @@ fun UltraDownloaderScreen() {
 
             FeatureCard(
                 Icons.Default.Download,
-                "Smart download manager",
-                "Pause, resume and manage downloads"
+                "Resumable download tasks",
+                "Pause, resume and cancel when byte ranges are supported"
             )
 
             Spacer(Modifier.height(28.dp))
