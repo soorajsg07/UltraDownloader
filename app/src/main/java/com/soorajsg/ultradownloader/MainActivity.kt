@@ -26,8 +26,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -288,10 +286,53 @@ fun UltraDownloaderScreen() {
         }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = Background
-    ) {
+    if (showMediaBrowser) {
+        MediaBrowserScreen(
+            onClose = { showMediaBrowser = false },
+            onDownloadSelected = { detectedUrls ->
+                showMediaBrowser = false
+                url = detectedUrls.firstOrNull().orEmpty()
+                metadata = null
+                formatResult = null
+                selectedFormat = null
+                message = "Preparing ${detectedUrls.size} selected file(s)..."
+
+                scope.launch {
+                    var started = 0
+                    var failed = 0
+
+                    detectedUrls.forEach { detectedUrl ->
+                        try {
+                            val result = fetchDirectMediaFormats(detectedUrl)
+                            val format = result.formats.firstOrNull()
+                            if (result.success && format != null) {
+                                val downloadId = downloadController.startDownload(format)
+                                activeDownloadId = downloadId
+                                started++
+                            } else {
+                                failed++
+                            }
+                        } catch (e: Exception) {
+                            failed++
+                        }
+                    }
+
+                    message = when {
+                        started > 0 && failed == 0 ->
+                            "Started $started selected download(s)."
+                        started > 0 ->
+                            "Started $started download(s); $failed link(s) could not be downloaded directly."
+                        else ->
+                            "None of the selected links could be downloaded as direct media files."
+                    }
+                }
+            }
+        )
+    } else {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = Background
+        ) {
 
         Column(
             modifier = Modifier
@@ -861,60 +902,6 @@ fun UltraDownloaderScreen() {
                 Text("Open Media Browser")
             }
 
-            if (showMediaBrowser) {
-                Dialog(
-                    onDismissRequest = { showMediaBrowser = false },
-                    properties = DialogProperties(usePlatformDefaultWidth = false)
-                ) {
-                    Surface(
-                        modifier = Modifier.fillMaxSize(),
-                        color = Background
-                    ) {
-                        MediaBrowserScreen(
-                            onClose = { showMediaBrowser = false },
-                            onDownloadSelected = { detectedUrls ->
-                                showMediaBrowser = false
-                                url = detectedUrls.firstOrNull().orEmpty()
-                                metadata = null
-                                formatResult = null
-                                selectedFormat = null
-                                message = "Preparing ${detectedUrls.size} selected file(s)..."
-
-                                scope.launch {
-                                    var started = 0
-                                    var failed = 0
-
-                                    detectedUrls.forEach { detectedUrl ->
-                                        try {
-                                            val result = fetchDirectMediaFormats(detectedUrl)
-                                            val format = result.formats.firstOrNull()
-
-                                            if (result.success && format != null) {
-                                                val downloadId = downloadController.startDownload(format)
-                                                activeDownloadId = downloadId
-                                                started++
-                                            } else {
-                                                failed++
-                                            }
-                                        } catch (e: Exception) {
-                                            failed++
-                                        }
-                                    }
-
-                                    message = when {
-                                        started > 0 && failed == 0 ->
-                                            "Started $started selected download(s)."
-                                        started > 0 ->
-                                            "Started $started download(s); $failed link(s) could not be downloaded directly."
-                                        else ->
-                                            "None of the selected links could be downloaded as direct media files."
-                                    }
-                                }
-                            }
-                        )
-                    }
-                }
-            }
 
             Spacer(Modifier.height(20.dp))
 
@@ -981,6 +968,7 @@ fun UltraDownloaderScreen() {
                 BottomItem(Icons.Default.MoreHoriz, "More", false)
             }
         }
+    }
     }
 }
 
