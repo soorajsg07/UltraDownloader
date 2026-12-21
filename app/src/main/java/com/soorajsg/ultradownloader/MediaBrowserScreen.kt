@@ -59,7 +59,7 @@ private data class DetectedMediaLink(
     val type: String
 )
 
-private fun classifyMediaLink(rawUrl: String, acceptHeader: String = ""): String? {
+private fun classifyMediaLink(rawUrl: String, acceptHeader: String = "", mediaElementHint: String = ""): String? {
     val value = rawUrl.trim()
     val lower = value.lowercase()
     if (lower.startsWith("blob:")) return "Browser-managed media (blob)"
@@ -70,13 +70,18 @@ private fun classifyMediaLink(rawUrl: String, acceptHeader: String = ""): String
         path.endsWith(".m3u8") -> "HLS playlist"
         path.endsWith(".mpd") -> "DASH manifest"
         path.endsWith(".mp4") || path.endsWith(".m4v") ||
-            path.endsWith(".webm") || path.endsWith(".mov") -> "Video file"
+            path.endsWith(".webm") || path.endsWith(".mov") ||
+            path.endsWith(".mkv") || path.endsWith(".flv") ||
+            path.endsWith(".avi") || path.endsWith(".3gp") -> "Video file"
         path.endsWith(".mp3") || path.endsWith(".m4a") ||
             path.endsWith(".aac") || path.endsWith(".wav") ||
-            path.endsWith(".ogg") || path.endsWith(".flac") -> "Audio file"
+            path.endsWith(".ogg") || path.endsWith(".flac") ||
+            path.endsWith(".opus") || path.endsWith(".oga") -> "Audio file"
         path.endsWith(".ts") || path.endsWith(".m4s") ||
             path.endsWith(".cmfv") || path.endsWith(".cmfa") -> "Streaming media segment"
         lower.contains("videoplayback") -> "Video stream"
+        mediaElementHint.equals("VIDEO", true) -> "Video resource"
+        mediaElementHint.equals("AUDIO", true) -> "Audio resource"
         acceptHeader.contains("video/", true) -> "Video resource"
         acceptHeader.contains("audio/", true) -> "Audio resource"
         else -> null
@@ -101,8 +106,8 @@ fun MediaBrowserScreen(
     var webView by remember { mutableStateOf<WebView?>(null) }
     var pageLoading by remember { mutableStateOf(false) }
 
-    val addDetected: (String) -> Unit = { raw ->
-        val type = classifyMediaLink(raw)
+    val addDetected: (String, String) -> Unit = { raw, hint ->
+        val type = classifyMediaLink(raw, mediaElementHint = hint)
         if (type != null && raw.length <= 8192) {
             val item = DetectedMediaLink(raw, type)
             if (detectedLinks.none { it.url == item.url }) {
@@ -115,8 +120,8 @@ fun MediaBrowserScreen(
     val bridge = remember {
         object {
             @JavascriptInterface
-            fun reportMediaUrl(value: String) {
-                handler.post { addDetected(value) }
+            fun reportMediaUrl(value: String, mediaTag: String) {
+                handler.post { addDetected(value, mediaTag) }
             }
         }
     }
@@ -126,15 +131,17 @@ fun MediaBrowserScreen(
           function report(u) {
             try {
               if (u && window.UltraMediaBridge) {
-                window.UltraMediaBridge.reportMediaUrl(String(u));
+                window.UltraMediaBridge.reportMediaUrl(String(u), arguments[1] || '');
               }
             } catch (e) {}
           }
           function scan() {
             try {
               document.querySelectorAll('video,audio,source').forEach(function(el) {
-                report(el.currentSrc || el.src);
-                if (el.src) report(el.src);
+                var tag = (el.tagName || '').toUpperCase();
+                report(el.currentSrc || el.src, tag);
+                if (el.src) report(el.src, tag);
+                if (el.getAttribute && el.getAttribute('src')) report(el.getAttribute('src'), tag);
               });
               performance.getEntriesByType('resource').forEach(function(entry) {
                 report(entry.name);
@@ -242,7 +249,7 @@ fun MediaBrowserScreen(
                             val url = request?.url?.toString()
                             val accept = request?.requestHeaders?.get("Accept").orEmpty()
                             if (url != null && classifyMediaLink(url, accept) != null) {
-                                handler.post { addDetected(url) }
+                                handler.post { addDetected(url, "") }
                             }
                             return super.shouldInterceptRequest(view, request)
                         }
@@ -298,9 +305,18 @@ fun MediaBrowserScreen(
                             fontSize = 10.sp,
                             maxLines = 2
                         )
-                        if (item.type.contains("blob") || item.type.contains("segment")) {
+                        if (
+                            item.type.contains("blob") ||
+                            item.type.contains("segment") ||
+                            item.type.contains("playlist") ||
+                            item.type.contains("manifest")
+                        ) {
                             Text(
-                                "Detected for information; not a standalone download file.",
+                                when {
+                                    item.type.contains("blob") -> "Browser-managed stream; not directly downloadable as a file."
+                                    item.type.contains("segment") -> "A stream fragment, not the complete video."
+                                    else -> "Playlist/manifest detected. HLS/DASH downloading is not implemented yet."
+                                },
                                 color = muted,
                                 fontSize = 10.sp
                             )
