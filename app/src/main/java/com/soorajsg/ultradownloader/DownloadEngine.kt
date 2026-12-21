@@ -6,6 +6,7 @@ import android.os.Environment
 import android.webkit.MimeTypeMap
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
@@ -239,6 +240,7 @@ class DownloadEngine(context: Context) {
             readTimeout = 30000
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "UltraDownloader/1.0")
+            setRequestProperty("Accept-Encoding", "identity")
             setRequestProperty("Range", "bytes=${startByte + offset}-$endByte")
             val validator = task.etag?.takeIf { !it.startsWith("W/") } ?: task.lastModified
             if (validator != null) setRequestProperty("If-Range", validator)
@@ -250,16 +252,20 @@ class DownloadEngine(context: Context) {
             }
             val contentRange = connection.getHeaderField("Content-Range").orEmpty()
             val match = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE).find(contentRange)
-            require(match != null && match.groupValues[1].toLong() == startByte + offset &&
-                match.groupValues[2].toLong() <= endByte) {
-                "The server returned an unexpected byte range. Download stopped to protect file integrity."
+            require(
+                match != null &&
+                    match.groupValues[1].toLong() == startByte + offset &&
+                    match.groupValues[2].toLong() == endByte &&
+                    (match.groupValues[3] == "*" || match.groupValues[3].toLong() == task.totalBytes)
+            ) {
+                "The server returned an unexpected byte range or file size. Download stopped to protect file integrity."
             }
             val responseEtag = connection.getHeaderField("ETag")
             if (task.etag != null && responseEtag != null && task.etag != responseEtag) {
                 throw IllegalStateException("The remote file changed since inspection. Start a new download.")
             }
             connection.inputStream.use { input ->
-                part.outputStream( true ).use { output ->
+                FileOutputStream(part, true).use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
                         if (token.get()) return
