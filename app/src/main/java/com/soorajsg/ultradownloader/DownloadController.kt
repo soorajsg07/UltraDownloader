@@ -91,6 +91,68 @@ class DownloadController(context: Context) {
         return downloadManager.enqueue(request)
     }
 
+    fun startDirectUrl(
+        downloadUrl: String,
+        headers: Map<String, String> = emptyMap()
+    ): Long {
+        val uri = Uri.parse(downloadUrl.trim())
+        require(
+            (uri.scheme == "https" || uri.scheme == "http") &&
+                !uri.host.isNullOrBlank()
+        ) {
+            "Only valid HTTP and HTTPS media links can be downloaded."
+        }
+
+        val pathName = uri.lastPathSegment
+            ?.substringBefore("?")
+            ?.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            ?.take(100)
+            ?.takeIf { it.isNotBlank() }
+
+        val fileName = pathName?.takeIf { it.contains(".") }
+            ?: "UltraDownloader_${System.currentTimeMillis()}.bin"
+
+        val extension = fileName.substringAfterLast(".", "").lowercase()
+        val mimeType = when (extension) {
+            "mp4", "m4v" -> "video/mp4"
+            "webm" -> "video/webm"
+            "mov" -> "video/quicktime"
+            "mp3" -> "audio/mpeg"
+            "m4a" -> "audio/mp4"
+            "wav" -> "audio/wav"
+            "aac" -> "audio/aac"
+            "ogg", "oga" -> "audio/ogg"
+            "pdf" -> "application/pdf"
+            "zip" -> "application/zip"
+            else -> "application/octet-stream"
+        }
+
+        val request = DownloadManager.Request(uri)
+            .setTitle(fileName)
+            .setDescription("Downloading selected media with UltraDownloader")
+            .setMimeType(mimeType)
+            .setNotificationVisibility(
+                DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+            )
+            .setDestinationInExternalPublicDir(
+                Environment.DIRECTORY_DOWNLOADS,
+                fileName
+            )
+            .setAllowedOverMetered(true)
+            .setAllowedOverRoaming(false)
+
+        headers.forEach { (name, value) ->
+            if (name.isNotBlank() && value.isNotBlank() &&
+                name.matches(Regex("[A-Za-z0-9-]+")) &&
+                !value.contains("\\r") && !value.contains("\\n")
+            ) {
+                request.addRequestHeader(name, value)
+            }
+        }
+
+        return downloadManager.enqueue(request)
+    }
+
     fun getProgress(downloadId: Long): DownloadProgress? {
 
         val query = DownloadManager.Query()
