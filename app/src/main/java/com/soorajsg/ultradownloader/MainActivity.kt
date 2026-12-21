@@ -5,6 +5,8 @@ import android.app.DownloadManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.webkit.CookieManager
+import android.webkit.WebSettings
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -289,13 +291,13 @@ fun UltraDownloaderScreen() {
     if (showMediaBrowser) {
         MediaBrowserScreen(
             onClose = { showMediaBrowser = false },
-            onDownloadSelected = { detectedUrls ->
+            onDownloadSelected = { detectedUrls, sourcePageUrl ->
                 showMediaBrowser = false
                 url = detectedUrls.firstOrNull().orEmpty()
                 metadata = null
                 formatResult = null
                 selectedFormat = null
-                message = "Preparing ${detectedUrls.size} selected file(s)..."
+                message = "Queuing ${detectedUrls.size} selected file(s)..."
 
                 scope.launch {
                     var started = 0
@@ -303,15 +305,25 @@ fun UltraDownloaderScreen() {
 
                     detectedUrls.forEach { detectedUrl ->
                         try {
-                            val result = fetchDirectMediaFormats(detectedUrl)
-                            val format = result.formats.firstOrNull()
-                            if (result.success && format != null) {
-                                val downloadId = downloadController.startDownload(format)
-                                activeDownloadId = downloadId
-                                started++
-                            } else {
-                                failed++
+                            val headers = buildMap {
+                                val cookies = CookieManager.getInstance().getCookie(detectedUrl)
+                                if (!cookies.isNullOrBlank()) put("Cookie", cookies)
+
+                                put("User-Agent", WebSettings.getDefaultUserAgent(context))
+
+                                if (sourcePageUrl.startsWith("https://") ||
+                                    sourcePageUrl.startsWith("http://")
+                                ) {
+                                    put("Referer", sourcePageUrl)
+                                }
                             }
+
+                            val downloadId = downloadController.startDirectUrl(
+                                downloadUrl = detectedUrl,
+                                headers = headers
+                            )
+                            activeDownloadId = downloadId
+                            started++
                         } catch (e: Exception) {
                             failed++
                         }
@@ -319,11 +331,11 @@ fun UltraDownloaderScreen() {
 
                     message = when {
                         started > 0 && failed == 0 ->
-                            "Started $started selected download(s)."
+                            "Started $started selected download(s). Check the notification for progress."
                         started > 0 ->
-                            "Started $started download(s); $failed link(s) could not be downloaded directly."
+                            "Started $started download(s); $failed link(s) could not be queued."
                         else ->
-                            "None of the selected links could be downloaded as direct media files."
+                            "The selected links could not be queued. The link may have expired or may require access the downloader cannot use."
                     }
                 }
             }
