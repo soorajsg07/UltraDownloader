@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -134,7 +136,7 @@ private fun classifyMediaLink(
 @Composable
 fun MediaBrowserScreen(
     onClose: () -> Unit,
-    onDownloadSelected: (List<String>) -> Unit
+    onDownloadSelected: (List<String>, String) -> Unit
 ) {
     val context = LocalContext.current
     val handler = remember { Handler(Looper.getMainLooper()) }
@@ -149,6 +151,7 @@ fun MediaBrowserScreen(
     val teal = Color(0xFF80CBC4)
 
     var address by remember { mutableStateOf("") }
+    var currentPageUrl by remember { mutableStateOf("https://www.google.com/") }
     var pageTitle by remember { mutableStateOf("Home") }
     var webView by remember { mutableStateOf<WebView?>(null) }
     var pageLoading by remember { mutableStateOf(false) }
@@ -273,6 +276,8 @@ fun MediaBrowserScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
     ) {
         // Web content is deliberately placed behind the Compose toolbar.
         AndroidView(
@@ -316,13 +321,19 @@ fun MediaBrowserScreen(
                         override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                             super.onPageStarted(view, url, favicon)
                             pageLoading = true
-                            if (!url.isNullOrBlank() && url != "about:blank") address = url
+                            if (!url.isNullOrBlank() && url != "about:blank") {
+                                address = url
+                                currentPageUrl = url
+                            }
                         }
 
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
                             pageLoading = false
-                            if (!url.isNullOrBlank() && url != "about:blank" && url != "data:text/html") address = url
+                            if (!url.isNullOrBlank() && url != "about:blank" && url != "data:text/html") {
+                                address = url
+                                currentPageUrl = url
+                            }
                             if (!view?.title.isNullOrBlank()) pageTitle = view?.title ?: pageTitle
                             view?.evaluateJavascript(scanScript, null)
                         }
@@ -624,7 +635,7 @@ fun MediaBrowserScreen(
                                                 onClick = {
                                                     itemMenuExpanded = false
                                                     showDetectedDialog = false
-                                                    onDownloadSelected(listOf(item.url))
+                                                    onDownloadSelected(listOf(item.url), currentPageUrl)
                                                 }
                                             )
                                         }
@@ -661,7 +672,7 @@ fun MediaBrowserScreen(
                         Button(
                             onClick = {
                                 showDetectedDialog = false
-                                onDownloadSelected(selectedDownloadUrls)
+                                onDownloadSelected(selectedDownloadUrls, currentPageUrl)
                             },
                             enabled = selectedDownloadUrls.isNotEmpty()
                         ) {
