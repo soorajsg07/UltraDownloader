@@ -655,6 +655,7 @@ fun AppSettingsScreen(
     onConnectionsChange: (Int) -> Unit,
     onSpeedLimitChange: (Int) -> Unit,
     onClearFinished: () -> Unit,
+    onOpenBrowserSettings: () -> Unit,
     onBack: () -> Unit
 ) {
     var connections by remember(defaultConnections) {
@@ -765,6 +766,34 @@ fun AppSettingsScreen(
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Column(Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Shield, contentDescription = null, tint = DownloadPurple)
+                        Spacer(Modifier.width(9.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Browser Settings", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text("Ad blocking, filter lists and website allowlist", color = DownloadMuted, fontSize = 11.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(9.dp))
+                    OutlinedButton(
+                        onClick = onOpenBrowserSettings,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Shield, contentDescription = null)
+                        Spacer(Modifier.width(7.dp))
+                        Text("OPEN BROWSER SETTINGS")
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = DownloadCard),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Column(Modifier.padding(16.dp)) {
                     Text("STORAGE & HISTORY", color = DownloadPurple, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(8.dp))
                     Text("Remove completed tasks from the list. Downloaded files will be kept.", color = DownloadMuted, fontSize = 11.sp)
@@ -789,6 +818,7 @@ fun MoreScreen(
     onOpenSettings: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenHistory: () -> Unit,
+    onOpenBrowserSettings: () -> Unit,
     onBack: () -> Unit
 ) {
     Surface(
@@ -817,6 +847,8 @@ fun MoreScreen(
             MoreActionCard(Icons.Default.Download, "Downloads", "Active and queued download tasks", onOpenDownloads)
             Spacer(Modifier.height(10.dp))
             MoreActionCard(Icons.Default.History, "History", "Completed and previous tasks", onOpenHistory)
+            Spacer(Modifier.height(10.dp))
+            MoreActionCard(Icons.Default.Shield, "Browser Settings", "Ad blocker, filter lists and allowlist", onOpenBrowserSettings)
             Spacer(Modifier.height(10.dp))
             MoreActionCard(Icons.Default.Info, "About UltraDownloader", "Version 1.0 • Your download manager") { }
             Spacer(Modifier.height(10.dp))
