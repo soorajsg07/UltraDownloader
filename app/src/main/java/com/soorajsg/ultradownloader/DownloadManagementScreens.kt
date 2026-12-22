@@ -240,6 +240,12 @@ fun DownloadSetupDialog(
                             fontSize = 11.sp
                         )
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Save folder: ${engine.outputDirectory().absolutePath}",
+                        color = DownloadMuted,
+                        fontSize = 10.sp
+                    )
                 }
 
                 Spacer(Modifier.height(12.dp))
