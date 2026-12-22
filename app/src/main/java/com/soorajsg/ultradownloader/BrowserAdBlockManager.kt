@@ -209,6 +209,14 @@ object BrowserAdBlockManager {
     ) {
         val custom = filter.customFilter
         val domains = preferences.getStringSet(KEY_ALLOWED_DOMAINS, emptySet()).orEmpty()
+
+        // Rebuild only this app's domain-wide exception rules so removing a
+        // domain from the allowlist really takes effect.
+        val oldAllowRules = (0 until custom.size())
+            .map { custom.get(it) }
+            .filter { it.startsWith("@@||") && it.endsWith("^$document") }
+        oldAllowRules.forEach { custom.remove(it) }
+
         domains.forEach { domain ->
             val rule = "@@||$domain^$document"
             if (!custom.contains(rule)) custom.append(rule)
@@ -217,6 +225,8 @@ object BrowserAdBlockManager {
 
         if (filter.viewModel.isEnabled.value == true && domains.isNotEmpty()) {
             filter.viewModel.enableCustomFilter()
+        } else {
+            filter.viewModel.disableCustomFilter()
         }
     }
 
