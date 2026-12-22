@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -290,6 +292,10 @@ fun DownloadManagerScreen(
     var tasks by remember { mutableStateOf(engine.listTasks()) }
     var filter by remember(initialFilter) { mutableStateOf(initialFilter) }
 
+    BackHandler(enabled = true) {
+        onBack()
+    }
+
     LaunchedEffect(engine) {
         while (true) {
             tasks = engine.listTasks()
@@ -313,7 +319,10 @@ fun DownloadManagerScreen(
         else -> tasks
     }
 
-    Surface(modifier = Modifier.fillMaxSize(), color = DownloadBg) {
+    Surface(
+        modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+        color = DownloadBg
+    ) {
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
