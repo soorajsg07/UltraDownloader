@@ -325,10 +325,10 @@ fun DownloadManagerScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                FilterTab("ALL", tasks.size, filter == "ALL") { filter = "ALL" }
-                FilterTab("DOWNLOADING", downloading.size, filter == "DOWNLOADING") { filter = "DOWNLOADING" }
-                FilterTab("FINISHED", finished.size, filter == "FINISHED") { filter = "FINISHED" }
-                FilterTab("ERROR", errors.size, filter == "ERROR") { filter = "ERROR" }
+                FilterTab("ALL", tasks.size, filter == "ALL", Modifier.weight(1f)) { filter = "ALL" }
+                FilterTab("DOWNLOADING", downloading.size, filter == "DOWNLOADING", Modifier.weight(1f)) { filter = "DOWNLOADING" }
+                FilterTab("FINISHED", finished.size, filter == "FINISHED", Modifier.weight(1f)) { filter = "FINISHED" }
+                FilterTab("ERROR", errors.size, filter == "ERROR", Modifier.weight(1f)) { filter = "ERROR" }
             }
 
             Spacer(Modifier.height(10.dp))
@@ -368,11 +368,12 @@ private fun FilterTab(
     title: String,
     count: Int,
     selected: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     TextButton(
         onClick = onClick,
-        modifier = Modifier.weight(1f)
+        modifier = modifier
     ) {
         Text(
             "$title ($count)",
