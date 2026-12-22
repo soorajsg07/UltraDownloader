@@ -65,6 +65,7 @@ class DownloadEngine(context: Context) {
     private val byteCounters = ConcurrentHashMap<String, AtomicLong>()
     private val speedWindows = ConcurrentHashMap<String, Pair<Long, Long>>()
     private val startedAtNanos = ConcurrentHashMap<String, Long>()
+    private val startedAtBytes = ConcurrentHashMap<String, Long>()
     private val requestHeaders = ConcurrentHashMap<String, Map<String, String>>()
     private val validators = ConcurrentHashMap<String, Pair<String?, String?>>()
     private val pool = Executors.newFixedThreadPool(32)
@@ -124,7 +125,7 @@ class DownloadEngine(context: Context) {
             val rangeTotal = rangeMatch?.groupValues?.get(3)?.toLongOrNull()
             val contentLength = connection.getHeaderFieldLong("Content-Length", -1L)
             val total = when {
-                code == HttpURLConnection.HTTP_PARTIAL && rangeTotal != null -> rangeTotal
+                code == HttpURLConnection.HTTP_PARTIAL -> rangeTotal ?: -1L
                 contentLength > 0L -> contentLength
                 else -> -1L
             }
@@ -217,6 +218,8 @@ class DownloadEngine(context: Context) {
         val token = AtomicBoolean(false)
         tokens[task.id] = token
         startedAtNanos[task.id] = System.nanoTime()
+        startedAtBytes[task.id] = byteCounters[task.id]?.get() ?: current.downloadedBytes
+        speedWindows.remove(task.id)
 
         val running = current.copy(
             state = TaskState.RUNNING,
@@ -249,6 +252,7 @@ class DownloadEngine(context: Context) {
         val partDir = File(root, "${task.id}.parts").apply { mkdirs() }
         val initialBytes = partDir.listFiles()?.sumOf { it.length() } ?: 0L
         byteCounters[task.id] = AtomicLong(initialBytes)
+        startedAtBytes[task.id] = initialBytes
         update(task.id) {
             it.copy(
                 downloadedBytes = initialBytes.coerceAtMost(it.totalBytes),
@@ -355,6 +359,7 @@ class DownloadEngine(context: Context) {
                 )
             }
             byteCounters[task.id] = AtomicLong(offset)
+            startedAtBytes[task.id] = offset
 
             connection.inputStream.use { input ->
                 FileOutputStream(partial, offset > 0L && code == HttpURLConnection.HTTP_PARTIAL).use { output ->
@@ -513,7 +518,8 @@ class DownloadEngine(context: Context) {
         val elapsedNanos = (System.nanoTime() - start).coerceAtLeast(1L)
         val allowedBytes = (limit * elapsedNanos) / 1_000_000_000L
         val actualBytes = byteCounters[id]?.get() ?: 0L
-        val excess = actualBytes - allowedBytes
+        val baselineBytes = startedAtBytes[id] ?: 0L
+        val excess = (actualBytes - baselineBytes).coerceAtLeast(0L) - allowedBytes
         if (excess > 64L * 1024L) {
             val delayMs = ((excess - 64L * 1024L) * 1000L / limit).coerceAtMost(1000L)
             if (!token.get() && delayMs > 0L) Thread.sleep(delayMs)
@@ -557,6 +563,8 @@ class DownloadEngine(context: Context) {
         tokens.remove(id)
         byteCounters.remove(id)
         speedWindows.remove(id)
+        startedAtNanos.remove(id)
+        startedAtBytes.remove(id)
         requestHeaders.remove(id)
         validators.remove(id)
         File(metadataDir, "$id.json").delete()
