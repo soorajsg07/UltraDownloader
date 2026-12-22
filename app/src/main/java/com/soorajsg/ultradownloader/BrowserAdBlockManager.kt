@@ -210,6 +210,11 @@ object BrowserAdBlockManager {
         val custom = filter.customFilter
         val domains = preferences.getStringSet(KEY_ALLOWED_DOMAINS, emptySet()).orEmpty()
 
+        // Keep a comment in the custom list so an empty allowlist is still
+        // written to the filter engine after the final domain is removed.
+        val marker = "! UltraDownloader managed browser allowlist"
+        if (!custom.contains(marker)) custom.append(marker)
+
         // Rebuild only this app's domain-wide exception rules so removing a
         // domain from the allowlist really takes effect.
         val oldAllowRules = (0 until custom.size())
