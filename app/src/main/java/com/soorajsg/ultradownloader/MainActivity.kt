@@ -9,6 +9,7 @@ import android.webkit.CookieManager
 import android.webkit.WebSettings
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -226,6 +227,14 @@ fun UltraDownloaderScreen() {
 
     var selectedPage by remember { mutableStateOf("Home") }
     var showDownloadSetup by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = showMediaBrowser || selectedPage != "Home") {
+        if (showMediaBrowser) {
+            showMediaBrowser = false
+        } else {
+            selectedPage = "Home"
+        }
+    }
     var pendingDownloadUrls by remember { mutableStateOf(emptyList<String>()) }
     var pendingHeadersByUrl by remember {
         mutableStateOf<Map<String, Map<String, String>>>(emptyMap())
@@ -329,7 +338,7 @@ fun UltraDownloaderScreen() {
         )
     } else {
         Surface(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().safeDrawingPadding(),
             color = Background
         ) {
 
@@ -947,6 +956,7 @@ fun UltraDownloaderScreen() {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .systemGesturesPadding()
                     .padding(vertical = 16.dp),
                 horizontalArrangement = Arrangement.SpaceAround
             ) {
