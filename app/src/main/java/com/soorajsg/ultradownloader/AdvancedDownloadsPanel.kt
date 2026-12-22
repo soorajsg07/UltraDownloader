@@ -31,7 +31,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,9 +40,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun AdvancedDownloadsPanel(url: String) {
-    val context = LocalContext.current
-    val engine = remember(context) { DownloadEngine(context) }
+fun AdvancedDownloadsPanel(url: String, engine: DownloadEngine) {
     val scope = rememberCoroutineScope()
 
     var probe by remember { mutableStateOf<DownloadProbe?>(null) }
