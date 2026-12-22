@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        BrowserAdBlockManager.initialize(applicationContext)
+        // Ad-block engine is initialized lazily when Browser Settings or the browser is opened.
 
         setContent {
             MaterialTheme(
