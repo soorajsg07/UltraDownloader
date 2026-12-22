@@ -24,6 +24,12 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -77,12 +83,18 @@ fun DownloadSetupDialog(
     urls: List<String>,
     headersByUrl: Map<String, Map<String, String>>,
     engine: DownloadEngine,
+    initialConnections: Int = 8,
+    initialSpeedLimitKb: Int = 0,
     onDismiss: () -> Unit,
     onStart: (List<DownloadStartItem>, Int, Long) -> Unit
 ) {
     var loading by remember(urls) { mutableStateOf(true) }
-    var connectionCount by remember(urls) { mutableFloatStateOf(8f) }
-    var speedLimitKb by remember(urls) { mutableFloatStateOf(0f) }
+    var connectionCount by remember(urls) {
+        mutableFloatStateOf(initialConnections.coerceIn(1, 32).toFloat())
+    }
+    var speedLimitKb by remember(urls) {
+        mutableFloatStateOf(initialSpeedLimitKb.coerceIn(0, 102400).toFloat())
+    }
     var inspectionMessage by remember(urls) { mutableStateOf("") }
     val prepared = remember(urls) { mutableStateListOf<DownloadStartItem>() }
     val names = remember(urls) { mutableStateListOf<String>() }
@@ -222,17 +234,17 @@ fun DownloadSetupDialog(
 
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Download speed limit: ${if (speedLimitKb <= 0f) "MAX" else "${speedLimitKb.toInt()} KB/s"}",
+                        "Download speed limit: ${formatSpeedLimit(speedLimitKb.toInt())}",
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold
                     )
                     Slider(
                         value = speedLimitKb,
                         onValueChange = { speedLimitKb = it },
-                        valueRange = 0f..2048f,
-                        steps = 31
+                        valueRange = 0f..102400f,
+                        steps = 99
                     )
-                    Text("0 = unlimited speed", color = DownloadMuted, fontSize = 11.sp)
+                    Text("0 = Unlimited • Maximum optional cap: 100 MB/s", color = DownloadMuted, fontSize = 11.sp)
 
                     if (inspectionMessage.isNotBlank()) {
                         Spacer(Modifier.height(6.dp))
@@ -631,5 +643,220 @@ private fun formatEta(seconds: Long): String {
         hours > 0 -> "${hours}h ${minutes}m"
         minutes > 0 -> "${minutes}m ${secs}s"
         else -> "${secs}s"
+    }
+}
+
+
+@Composable
+fun AppSettingsScreen(
+    defaultConnections: Int,
+    defaultSpeedLimitKb: Int,
+    outputFolder: String,
+    onConnectionsChange: (Int) -> Unit,
+    onSpeedLimitChange: (Int) -> Unit,
+    onClearFinished: () -> Unit,
+    onBack: () -> Unit
+) {
+    var connections by remember(defaultConnections) {
+        mutableFloatStateOf(defaultConnections.coerceIn(1, 32).toFloat())
+    }
+    var speedLimit by remember(defaultSpeedLimitKb) {
+        mutableFloatStateOf(defaultSpeedLimitKb.coerceIn(0, 102400).toFloat())
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+        color = DownloadBg
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = Color.White)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text("Settings", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    Text("Configure default download behaviour", color = DownloadMuted, fontSize = 11.sp)
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = DownloadCard),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("DOWNLOAD DEFAULTS", color = DownloadPurple, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(12.dp))
+                    Text("Default number of parts: ${connections.toInt()}", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Slider(
+                        value = connections,
+                        onValueChange = { connections = it },
+                        valueRange = 1f..32f,
+                        steps = 30
+                    )
+                    Text(
+                        "Used as the initial value in the download confirmation panel. Unsupported servers still use one connection.",
+                        color = DownloadMuted,
+                        fontSize = 11.sp
+                    )
+
+                    Spacer(Modifier.height(16.dp))
+                    Text("Default speed limit: ${formatSpeedLimit(speedLimit.toInt())}", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Slider(
+                        value = speedLimit,
+                        onValueChange = { speedLimit = it },
+                        valueRange = 0f..102400f,
+                        steps = 99
+                    )
+                    Text(
+                        "0 means Unlimited. The optional cap can be set up to 100 MB/s.",
+                        color = DownloadMuted,
+                        fontSize = 11.sp
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = {
+                            onConnectionsChange(connections.toInt().coerceIn(1, 32))
+                            onSpeedLimitChange(speedLimit.toInt().coerceIn(0, 102400))
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("SAVE DEFAULTS")
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = DownloadCard),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.FolderOpen, contentDescription = null, tint = DownloadPurple)
+                        Spacer(Modifier.width(9.dp))
+                        Text("Download location", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(outputFolder, color = DownloadMuted, fontSize = 11.sp)
+                    Text(
+                        "Files are currently stored in the app-specific folder shown above.",
+                        color = DownloadMuted,
+                        fontSize = 10.sp
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = DownloadCard),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("STORAGE & HISTORY", color = DownloadPurple, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    Text("Remove completed tasks from the list. Downloaded files will be kept.", color = DownloadMuted, fontSize = 11.sp)
+                    OutlinedButton(
+                        onClick = onClearFinished,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.DeleteSweep, contentDescription = null)
+                        Spacer(Modifier.width(7.dp))
+                        Text("CLEAR FINISHED TASKS")
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(20.dp))
+        }
+    }
+}
+
+@Composable
+fun MoreScreen(
+    onOpenSettings: () -> Unit,
+    onOpenDownloads: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onBack: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+        color = DownloadBg
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(18.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = Color.White)
+                }
+                Column {
+                    Text("More", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    Text("Tools and app information", color = DownloadMuted, fontSize = 11.sp)
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+            MoreActionCard(Icons.Default.Settings, "Settings", "Download preferences and storage", onOpenSettings)
+            Spacer(Modifier.height(10.dp))
+            MoreActionCard(Icons.Default.Download, "Downloads", "Active and queued download tasks", onOpenDownloads)
+            Spacer(Modifier.height(10.dp))
+            MoreActionCard(Icons.Default.History, "History", "Completed and previous tasks", onOpenHistory)
+            Spacer(Modifier.height(10.dp))
+            MoreActionCard(Icons.Default.Info, "About UltraDownloader", "Version 1.0 • Your download manager") { }
+            Spacer(Modifier.height(10.dp))
+            MoreActionCard(Icons.Default.HelpOutline, "Help", "How downloads, parts and resume work") { }
+        }
+    }
+}
+
+@Composable
+private fun MoreActionCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = DownloadCard),
+        shape = RoundedCornerShape(14.dp),
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(icon, contentDescription = null, tint = DownloadPurple)
+            Spacer(Modifier.width(13.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, color = DownloadMuted, fontSize = 11.sp)
+            }
+        }
+    }
+}
+
+private fun formatSpeedLimit(kbPerSecond: Int): String {
+    if (kbPerSecond <= 0) return "Unlimited"
+    return if (kbPerSecond >= 1024) {
+        "${"%.1f".format(kbPerSecond / 1024.0)} MB/s"
+    } else {
+        "$kbPerSecond KB/s"
     }
 }
