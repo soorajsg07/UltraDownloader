@@ -331,6 +331,59 @@ fun DownloadManagerScreen(
                 FilterTab("ERROR", errors.size, filter == "ERROR", Modifier.weight(1f)) { filter = "ERROR" }
             }
 
+            if (tasks.isNotEmpty()) {
+                val knownTasks = tasks.filter { it.totalBytes > 0L }
+                val allBytes = knownTasks.sumOf { it.totalBytes }
+                val downloadedBytes = knownTasks.sumOf { it.downloadedBytes }
+                val overallPercent = if (allBytes > 0L) {
+                    ((downloadedBytes * 100L) / allBytes).toInt().coerceIn(0, 100)
+                } else 0
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = DownloadCard),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("OVERALL DOWNLOAD PROGRESS", color = DownloadPurple, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                if (allBytes > 0L) "$overallPercent%" else "In progress",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Spacer(Modifier.height(7.dp))
+                        if (allBytes > 0L) {
+                            LinearProgressIndicator(
+                                progress = { overallPercent / 100f },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = DownloadPurple,
+                                trackColor = Color(0xFF303240)
+                            )
+                            Text(
+                                "${formatDownloadBytes(downloadedBytes)} / ${formatDownloadBytes(allBytes)} across ${tasks.size} task(s)",
+                                color = DownloadMuted,
+                                fontSize = 10.sp
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(),
+                                color = DownloadPurple,
+                                trackColor = Color(0xFF303240)
+                            )
+                            Text(
+                                "File size is not available for one or more tasks.",
+                                color = DownloadMuted,
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
+                }
+            }
+
             Spacer(Modifier.height(10.dp))
 
             if (visible.isEmpty()) {
