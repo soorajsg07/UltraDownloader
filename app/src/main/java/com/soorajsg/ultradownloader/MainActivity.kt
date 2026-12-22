@@ -74,7 +74,6 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-}
 
     private fun showPreviousCrashReport(reportFile: java.io.File) {
         val report = runCatching { reportFile.readText() }
@@ -149,6 +148,8 @@ class MainActivity : ComponentActivity() {
         )
         setContentView(root)
     }
+}
+
 
 private fun isSupportedYoutubeUrl(value: String): Boolean {
     return try {
