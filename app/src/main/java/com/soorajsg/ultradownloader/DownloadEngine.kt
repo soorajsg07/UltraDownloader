@@ -287,6 +287,7 @@ class DownloadEngine(context: Context) {
                 RandomAccessFile(output, "rw").use { target ->
                     target.setLength(latest.totalBytes)
                     repeat(latest.connections) { index ->
+                        if (token.get()) return@submit
                         val startByte = (latest.totalBytes * index) / latest.connections
                         val endByte = (latest.totalBytes * (index + 1)) / latest.connections - 1L
                         val part = File(partDir, "$index.part")
@@ -298,8 +299,10 @@ class DownloadEngine(context: Context) {
                         part.inputStream().use { input ->
                             val buffer = ByteArray(64 * 1024)
                             while (true) {
+                                if (token.get()) return@submit
                                 val size = input.read(buffer)
                                 if (size < 0) break
+                                if (token.get()) return@submit
                                 target.write(buffer, 0, size)
                             }
                         }
@@ -553,6 +556,7 @@ class DownloadEngine(context: Context) {
         if (deletePartial) {
             File(root, "$id.parts").deleteRecursively()
             File(root, "$id.single.part").delete()
+            tasks[id]?.let { File(root, it.fileName).delete() }
         }
     }
 
