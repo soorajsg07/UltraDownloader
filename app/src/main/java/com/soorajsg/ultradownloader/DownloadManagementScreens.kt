@@ -298,7 +298,9 @@ fun DownloadManagerScreen(
     }
 
     val downloading = tasks.filter {
-        it.state == TaskState.RUNNING || it.state == TaskState.QUEUED
+        it.state == TaskState.RUNNING ||
+            it.state == TaskState.QUEUED ||
+            it.state == TaskState.PAUSED
     }
     val finished = tasks.filter { it.state == TaskState.COMPLETED }
     val errors = tasks.filter {
