@@ -14,6 +14,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import io.github.edsuns.adfilter.AdFilter
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -156,6 +157,7 @@ fun MediaBrowserScreen(
     var pageTitle by remember { mutableStateOf("Home") }
     var webView by remember { mutableStateOf<WebView?>(null) }
     var pageLoading by remember { mutableStateOf(false) }
+    var blockedCount by remember { mutableStateOf(0) }
     var showDetectedDialog by remember { mutableStateOf(false) }
     var moreMenuExpanded by remember { mutableStateOf(false) }
     var sortNewestFirst by remember { mutableStateOf(true) }
@@ -295,6 +297,8 @@ fun MediaBrowserScreen(
                 .zIndex(0f),
             factory = { ctx ->
                 WebView(ctx).apply {
+                    val adFilter = AdFilter.get(ctx.applicationContext)
+                    adFilter.setupWebView(this)
                     setBackgroundColor(android.graphics.Color.BLACK)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
@@ -317,6 +321,16 @@ fun MediaBrowserScreen(
                             view: WebView?,
                             request: WebResourceRequest?
                         ): WebResourceResponse? {
+                            if (view != null && request != null &&
+                                BrowserAdBlockManager.isEnabled(ctx.applicationContext)
+                            ) {
+                                val result = adFilter.shouldIntercept(view, request)
+                                if (result.shouldBlock) {
+                                    handler.post { blockedCount += 1 }
+                                    return result.resourceResponse
+                                }
+                            }
+
                             val requestedUrl = request?.url?.toString()
                             val accept = request?.requestHeaders?.get("Accept").orEmpty()
                             if (requestedUrl != null &&
@@ -329,6 +343,9 @@ fun MediaBrowserScreen(
 
                         override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                             super.onPageStarted(view, url, favicon)
+                            if (view != null && BrowserAdBlockManager.isEnabled(ctx.applicationContext)) {
+                                adFilter.performScript(view, url)
+                            }
                             pageLoading = true
                             if (!url.isNullOrBlank() && url != "about:blank") {
                                 address = url
@@ -506,11 +523,18 @@ fun MediaBrowserScreen(
                     modifier = Modifier.weight(1f),
                     maxLines = 1
                 )
-                Text(
-                    "Detected: ${detectedLinks.size}",
-                    color = if (detectedLinks.isEmpty()) muted else teal,
-                    fontSize = 11.sp
-                )
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        "Detected: ${detectedLinks.size}",
+                        color = if (detectedLinks.isEmpty()) muted else teal,
+                        fontSize = 11.sp
+                    )
+                    Text(
+                        if (BrowserAdBlockManager.isEnabled(context)) "Ads blocked: $blockedCount" else "Ad blocker off",
+                        color = if (BrowserAdBlockManager.isEnabled(context)) teal else muted,
+                        fontSize = 9.sp
+                    )
+                }
             }
         }
     }
