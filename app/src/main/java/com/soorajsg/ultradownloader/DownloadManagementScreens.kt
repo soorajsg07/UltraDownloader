@@ -767,7 +767,7 @@ fun AppSettingsScreen(
             ) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Lock, contentDescription = null, tint = DownloadPurple)
+                        Icon(Icons.Default.Info, contentDescription = null, tint = DownloadPurple)
                         Spacer(Modifier.width(9.dp))
                         Column(Modifier.weight(1f)) {
                             Text("Browser Settings", color = Color.White, fontWeight = FontWeight.SemiBold)
@@ -779,7 +779,7 @@ fun AppSettingsScreen(
                         onClick = onOpenBrowserSettings,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Default.Lock, contentDescription = null)
+                        Icon(Icons.Default.Info, contentDescription = null)
                         Spacer(Modifier.width(7.dp))
                         Text("OPEN BROWSER SETTINGS")
                     }
@@ -848,7 +848,7 @@ fun MoreScreen(
             Spacer(Modifier.height(10.dp))
             MoreActionCard(Icons.Default.History, "History", "Completed and previous tasks", onOpenHistory)
             Spacer(Modifier.height(10.dp))
-            MoreActionCard(Icons.Default.Lock, "Browser Settings", "Ad blocker, filter lists and allowlist", onOpenBrowserSettings)
+            MoreActionCard(Icons.Default.Info, "Browser Settings", "Ad blocker, filter lists and allowlist", onOpenBrowserSettings)
             Spacer(Modifier.height(10.dp))
             MoreActionCard(Icons.Default.Info, "About UltraDownloader", "Version 1.0 • Your download manager") { }
             Spacer(Modifier.height(10.dp))
