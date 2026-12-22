@@ -42,5 +42,9 @@ dependencies {
 
     // WebView ad filtering engine. Filter subscriptions are downloaded only
     // after the user enables ad blocking in Browser Settings.
-    implementation("com.github.Edsuns.AdblockAndroid:ad-filter:master-SNAPSHOT")
+    implementation("com.github.Edsuns.AdblockAndroid:ad-filter:master-SNAPSHOT") {
+        // The upstream module declares Anko UI helpers that its runtime source
+        // does not use. Exclude this obsolete dependency group.
+        exclude(group = "org.jetbrains.anko")
+    }
 }
