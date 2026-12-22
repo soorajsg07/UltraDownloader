@@ -225,6 +225,16 @@ fun UltraDownloaderScreen() {
         DownloadEngine(context)
     }
 
+    val appPreferences = remember(context) {
+        context.getSharedPreferences("ultradownloader_settings", android.content.Context.MODE_PRIVATE)
+    }
+    var defaultConnections by remember {
+        mutableIntStateOf(appPreferences.getInt("default_connections", 8).coerceIn(1, 32))
+    }
+    var defaultSpeedLimitKb by remember {
+        mutableIntStateOf(appPreferences.getInt("default_speed_limit_kb", 0).coerceIn(0, 102400))
+    }
+
     var selectedPage by remember { mutableStateOf("Home") }
     var showDownloadSetup by remember { mutableStateOf(false) }
 
@@ -336,6 +346,29 @@ fun UltraDownloaderScreen() {
             onBack = { selectedPage = "Home" },
             initialFilter = if (selectedPage == "History") "FINISHED" else "ALL"
         )
+    } else if (selectedPage == "Settings") {
+        AppSettingsScreen(
+            defaultConnections = defaultConnections,
+            defaultSpeedLimitKb = defaultSpeedLimitKb,
+            outputFolder = downloadEngine.outputDirectory().absolutePath,
+            onConnectionsChange = { value ->
+                defaultConnections = value
+                appPreferences.edit().putInt("default_connections", value).apply()
+            },
+            onSpeedLimitChange = { value ->
+                defaultSpeedLimitKb = value
+                appPreferences.edit().putInt("default_speed_limit_kb", value).apply()
+            },
+            onClearFinished = { downloadEngine.clearFinished() },
+            onBack = { selectedPage = "Home" }
+        )
+    } else if (selectedPage == "More") {
+        MoreScreen(
+            onOpenSettings = { selectedPage = "Settings" },
+            onOpenDownloads = { selectedPage = "Downloads" },
+            onOpenHistory = { selectedPage = "History" },
+            onBack = { selectedPage = "Home" }
+        )
     } else {
         Surface(
             modifier = Modifier.fillMaxSize().safeDrawingPadding(),
@@ -387,7 +420,7 @@ fun UltraDownloaderScreen() {
 
                 IconButton(
                     onClick = {
-                        message = "Settings coming soon"
+                        selectedPage = "Settings"
                     }
                 ) {
                     Icon(
@@ -970,8 +1003,8 @@ fun UltraDownloaderScreen() {
                 BottomItem(Icons.Default.History, "History", selectedPage == "History") {
                     selectedPage = "History"
                 }
-                BottomItem(Icons.Default.MoreHoriz, "More", false) {
-                    selectedPage = "Home"
+                BottomItem(Icons.Default.MoreHoriz, "More", selectedPage == "More") {
+                    selectedPage = "More"
                 }
             }
         }
@@ -983,6 +1016,8 @@ fun UltraDownloaderScreen() {
             urls = pendingDownloadUrls,
             headersByUrl = pendingHeadersByUrl,
             engine = downloadEngine,
+            initialConnections = defaultConnections,
+            initialSpeedLimitKb = defaultSpeedLimitKb,
             onDismiss = {
                 showDownloadSetup = false
                 pendingDownloadUrls = emptyList()
