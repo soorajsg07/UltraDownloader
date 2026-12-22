@@ -237,11 +237,14 @@ fun UltraDownloaderScreen() {
     }
 
     var selectedPage by remember { mutableStateOf("Home") }
+    var browserSettingsReturnPage by remember { mutableStateOf("Settings") }
     var showDownloadSetup by remember { mutableStateOf(false) }
 
     BackHandler(enabled = showMediaBrowser || selectedPage != "Home") {
         if (showMediaBrowser) {
             showMediaBrowser = false
+        } else if (selectedPage == "BrowserSettings") {
+            selectedPage = browserSettingsReturnPage
         } else {
             selectedPage = "Home"
         }
@@ -361,13 +364,25 @@ fun UltraDownloaderScreen() {
                 appPreferences.edit().putInt("default_speed_limit_kb", value).apply()
             },
             onClearFinished = { downloadEngine.clearFinished() },
+            onOpenBrowserSettings = {
+                browserSettingsReturnPage = "Settings"
+                selectedPage = "BrowserSettings"
+            },
             onBack = { selectedPage = "Home" }
+        )
+    } else if (selectedPage == "BrowserSettings") {
+        BrowserAdBlockSettingsScreen(
+            onBack = { selectedPage = browserSettingsReturnPage }
         )
     } else if (selectedPage == "More") {
         MoreScreen(
             onOpenSettings = { selectedPage = "Settings" },
             onOpenDownloads = { selectedPage = "Downloads" },
             onOpenHistory = { selectedPage = "History" },
+            onOpenBrowserSettings = {
+                browserSettingsReturnPage = "More"
+                selectedPage = "BrowserSettings"
+            },
             onBack = { selectedPage = "Home" }
         )
     } else {
