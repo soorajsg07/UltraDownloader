@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -219,6 +220,17 @@ fun UltraDownloaderScreen() {
         DownloadController(context)
     }
 
+    val downloadEngine = remember(context) {
+        DownloadEngine(context)
+    }
+
+    var selectedPage by remember { mutableStateOf("Home") }
+    var showDownloadSetup by remember { mutableStateOf(false) }
+    var pendingDownloadUrls by remember { mutableStateOf(emptyList<String>()) }
+    var pendingHeadersByUrl by remember {
+        mutableStateOf<Map<String, Map<String, String>>>(emptyMap())
+    }
+
     var activeDownloadId by remember {
         mutableStateOf<Long?>(null)
     }
@@ -293,52 +305,27 @@ fun UltraDownloaderScreen() {
             onClose = { showMediaBrowser = false },
             onDownloadSelected = { detectedUrls, sourcePageUrl ->
                 showMediaBrowser = false
-                url = detectedUrls.firstOrNull().orEmpty()
-                metadata = null
-                formatResult = null
-                selectedFormat = null
-                message = "Queuing ${detectedUrls.size} selected file(s)..."
-
-                scope.launch {
-                    var started = 0
-                    var failed = 0
-
-                    detectedUrls.forEach { detectedUrl ->
-                        try {
-                            val headers = buildMap {
-                                val cookies = CookieManager.getInstance().getCookie(detectedUrl)
-                                if (!cookies.isNullOrBlank()) put("Cookie", cookies)
-
-                                put("User-Agent", WebSettings.getDefaultUserAgent(context))
-
-                                if (sourcePageUrl.startsWith("https://") ||
-                                    sourcePageUrl.startsWith("http://")
-                                ) {
-                                    put("Referer", sourcePageUrl)
-                                }
-                            }
-
-                            val downloadId = downloadController.startDirectUrl(
-                                downloadUrl = detectedUrl,
-                                headers = headers
-                            )
-                            activeDownloadId = downloadId
-                            started++
-                        } catch (e: Exception) {
-                            failed++
+                pendingDownloadUrls = detectedUrls
+                pendingHeadersByUrl = detectedUrls.associateWith { detectedUrl ->
+                    buildMap {
+                        val cookies = CookieManager.getInstance().getCookie(detectedUrl)
+                        if (!cookies.isNullOrBlank()) put("Cookie", cookies)
+                        put("User-Agent", WebSettings.getDefaultUserAgent(context))
+                        if (sourcePageUrl.startsWith("https://") ||
+                            sourcePageUrl.startsWith("http://")
+                        ) {
+                            put("Referer", sourcePageUrl)
                         }
                     }
-
-                    message = when {
-                        started > 0 && failed == 0 ->
-                            "Started $started selected download(s). Check the notification for progress."
-                        started > 0 ->
-                            "Started $started download(s); $failed link(s) could not be queued."
-                        else ->
-                            "The selected links could not be queued. The link may have expired or may require access the downloader cannot use."
-                    }
                 }
+                showDownloadSetup = true
             }
+        )
+    } else if (selectedPage == "Downloads" || selectedPage == "History") {
+        DownloadManagerScreen(
+            engine = downloadEngine,
+            onBack = { selectedPage = "Home" },
+            initialFilter = if (selectedPage == "History") "FINISHED" else "ALL"
         )
     } else {
         Surface(
@@ -751,23 +738,13 @@ fun UltraDownloaderScreen() {
                                     return@Button
                                 }
 
-                                try {
-
-                                    val downloadId =
-                                        downloadController.startDownload(format)
-
-                                    activeDownloadId = downloadId
-                                    downloadProgress = null
-                                    downloadSpeed = 0L
-
-                                    message =
-                                        "Download started successfully."
-
-                                } catch (e: Exception) {
-
-                                    message =
-                                        e.message
-                                            ?: "Unable to start download."
+                                val downloadUrl = format.downloadUrl
+                                if (downloadUrl.isNullOrBlank()) {
+                                    message = "Download URL is not available."
+                                } else {
+                                    pendingDownloadUrls = listOf(downloadUrl)
+                                    pendingHeadersByUrl = emptyMap()
+                                    showDownloadSetup = true
                                 }
                             },
                             enabled = selectedFormat != null,
@@ -917,7 +894,7 @@ fun UltraDownloaderScreen() {
 
             Spacer(Modifier.height(20.dp))
 
-            AdvancedDownloadsPanel(url = url)
+            AdvancedDownloadsPanel(url = url, engine = downloadEngine)
 
             Spacer(Modifier.height(24.dp))
 
@@ -974,13 +951,61 @@ fun UltraDownloaderScreen() {
                 horizontalArrangement = Arrangement.SpaceAround
             ) {
 
-                BottomItem(Icons.Default.Home, "Home", true)
-                BottomItem(Icons.Default.Download, "Downloads", false)
-                BottomItem(Icons.Default.History, "History", false)
-                BottomItem(Icons.Default.MoreHoriz, "More", false)
+                BottomItem(Icons.Default.Home, "Home", selectedPage == "Home") {
+                    selectedPage = "Home"
+                }
+                BottomItem(Icons.Default.Download, "Downloads", selectedPage == "Downloads") {
+                    selectedPage = "Downloads"
+                }
+                BottomItem(Icons.Default.History, "History", selectedPage == "History") {
+                    selectedPage = "History"
+                }
+                BottomItem(Icons.Default.MoreHoriz, "More", false) {
+                    selectedPage = "Home"
+                }
             }
         }
     }
+    }
+
+    if (showDownloadSetup && pendingDownloadUrls.isNotEmpty()) {
+        DownloadSetupDialog(
+            urls = pendingDownloadUrls,
+            headersByUrl = pendingHeadersByUrl,
+            engine = downloadEngine,
+            onDismiss = {
+                showDownloadSetup = false
+                pendingDownloadUrls = emptyList()
+                pendingHeadersByUrl = emptyMap()
+            },
+            onStart = { items, parts, speedLimit ->
+                var started = 0
+                var failed = 0
+                items.forEach { item ->
+                    try {
+                        downloadEngine.enqueue(
+                            probe = item.probe,
+                            requestedConnections = parts,
+                            requestedFileName = item.fileName,
+                            headers = item.headers,
+                            speedLimitBytesPerSecond = speedLimit
+                        )
+                        started++
+                    } catch (e: Exception) {
+                        failed++
+                    }
+                }
+                showDownloadSetup = false
+                pendingDownloadUrls = emptyList()
+                pendingHeadersByUrl = emptyMap()
+                selectedPage = "Downloads"
+                message = when {
+                    started > 0 && failed == 0 -> "Started $started download(s)."
+                    started > 0 -> "Started $started download(s); $failed could not be queued."
+                    else -> "Unable to queue the selected downloads."
+                }
+            }
+        )
     }
 }
 
@@ -1033,10 +1058,12 @@ fun FeatureCard(
 fun BottomItem(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    selected: Boolean
+    selected: Boolean,
+    onClick: () -> Unit
 ) {
 
     Column(
+        modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
 
