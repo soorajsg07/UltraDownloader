@@ -13,6 +13,7 @@ data class BrowserFilterDefinition(
 
 data class BrowserFilterStatus(
     val id: String,
+    val url: String,
     val name: String,
     val description: String,
     val enabled: Boolean,
@@ -139,6 +140,7 @@ object BrowserAdBlockManager {
             val item = items.firstOrNull { it.url == definition.url } ?: return@mapNotNull null
             BrowserFilterStatus(
                 id = item.id,
+                url = item.url,
                 name = definition.name,
                 description = definition.description,
                 enabled = item.isEnabled,
