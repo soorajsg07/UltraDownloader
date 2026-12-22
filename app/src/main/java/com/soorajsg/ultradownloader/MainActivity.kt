@@ -5,11 +5,15 @@ import android.app.DownloadManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.webkit.CookieManager
+import android.webkit.WebSettings
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,6 +53,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        BrowserAdBlockManager.initialize(applicationContext)
 
         setContent {
             MaterialTheme(
@@ -184,6 +189,7 @@ private fun formatDownloadSpeed(bytesPerSecond: Long): String {
 fun UltraDownloaderScreen() {
 
     var url by remember { mutableStateOf("") }
+    var showMediaBrowser by remember { mutableStateOf(false) }
 
     var metadata by remember {
         mutableStateOf<VideoMetadata?>(null)
@@ -214,6 +220,38 @@ fun UltraDownloaderScreen() {
 
     val downloadController = remember(context) {
         DownloadController(context)
+    }
+
+    val downloadEngine = remember(context) {
+        DownloadEngine(context)
+    }
+
+    val appPreferences = remember(context) {
+        context.getSharedPreferences("ultradownloader_settings", android.content.Context.MODE_PRIVATE)
+    }
+    var defaultConnections by remember {
+        mutableIntStateOf(appPreferences.getInt("default_connections", 8).coerceIn(1, 32))
+    }
+    var defaultSpeedLimitKb by remember {
+        mutableIntStateOf(appPreferences.getInt("default_speed_limit_kb", 0).coerceIn(0, 102400))
+    }
+
+    var selectedPage by remember { mutableStateOf("Home") }
+    var browserSettingsReturnPage by remember { mutableStateOf("Settings") }
+    var showDownloadSetup by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = showMediaBrowser || selectedPage != "Home") {
+        if (showMediaBrowser) {
+            showMediaBrowser = false
+        } else if (selectedPage == "BrowserSettings") {
+            selectedPage = browserSettingsReturnPage
+        } else {
+            selectedPage = "Home"
+        }
+    }
+    var pendingDownloadUrls by remember { mutableStateOf(emptyList<String>()) }
+    var pendingHeadersByUrl by remember {
+        mutableStateOf<Map<String, Map<String, String>>>(emptyMap())
     }
 
     var activeDownloadId by remember {
@@ -285,10 +323,73 @@ fun UltraDownloaderScreen() {
         }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = Background
-    ) {
+    if (showMediaBrowser) {
+        MediaBrowserScreen(
+            onClose = { showMediaBrowser = false },
+            onDownloadSelected = { detectedUrls, sourcePageUrl ->
+                showMediaBrowser = false
+                pendingDownloadUrls = detectedUrls
+                pendingHeadersByUrl = detectedUrls.associateWith { detectedUrl ->
+                    buildMap {
+                        val cookies = CookieManager.getInstance().getCookie(detectedUrl)
+                        if (!cookies.isNullOrBlank()) put("Cookie", cookies)
+                        put("User-Agent", WebSettings.getDefaultUserAgent(context))
+                        if (sourcePageUrl.startsWith("https://") ||
+                            sourcePageUrl.startsWith("http://")
+                        ) {
+                            put("Referer", sourcePageUrl)
+                        }
+                    }
+                }
+                showDownloadSetup = true
+            }
+        )
+    } else if (selectedPage == "Downloads" || selectedPage == "History") {
+        DownloadManagerScreen(
+            engine = downloadEngine,
+            onBack = { selectedPage = "Home" },
+            initialFilter = if (selectedPage == "History") "FINISHED" else "ALL"
+        )
+    } else if (selectedPage == "Settings") {
+        AppSettingsScreen(
+            defaultConnections = defaultConnections,
+            defaultSpeedLimitKb = defaultSpeedLimitKb,
+            outputFolder = downloadEngine.outputDirectory().absolutePath,
+            onConnectionsChange = { value ->
+                defaultConnections = value
+                appPreferences.edit().putInt("default_connections", value).apply()
+            },
+            onSpeedLimitChange = { value ->
+                defaultSpeedLimitKb = value
+                appPreferences.edit().putInt("default_speed_limit_kb", value).apply()
+            },
+            onClearFinished = { downloadEngine.clearFinished() },
+            onOpenBrowserSettings = {
+                browserSettingsReturnPage = "Settings"
+                selectedPage = "BrowserSettings"
+            },
+            onBack = { selectedPage = "Home" }
+        )
+    } else if (selectedPage == "BrowserSettings") {
+        BrowserAdBlockSettingsScreen(
+            onBack = { selectedPage = browserSettingsReturnPage }
+        )
+    } else if (selectedPage == "More") {
+        MoreScreen(
+            onOpenSettings = { selectedPage = "Settings" },
+            onOpenDownloads = { selectedPage = "Downloads" },
+            onOpenHistory = { selectedPage = "History" },
+            onOpenBrowserSettings = {
+                browserSettingsReturnPage = "More"
+                selectedPage = "BrowserSettings"
+            },
+            onBack = { selectedPage = "Home" }
+        )
+    } else {
+        Surface(
+            modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+            color = Background
+        ) {
 
         Column(
             modifier = Modifier
@@ -335,7 +436,7 @@ fun UltraDownloaderScreen() {
 
                 IconButton(
                     onClick = {
-                        message = "Settings coming soon"
+                        selectedPage = "Settings"
                     }
                 ) {
                     Icon(
@@ -695,23 +796,13 @@ fun UltraDownloaderScreen() {
                                     return@Button
                                 }
 
-                                try {
-
-                                    val downloadId =
-                                        downloadController.startDownload(format)
-
-                                    activeDownloadId = downloadId
-                                    downloadProgress = null
-                                    downloadSpeed = 0L
-
-                                    message =
-                                        "Download started successfully."
-
-                                } catch (e: Exception) {
-
-                                    message =
-                                        e.message
-                                            ?: "Unable to start download."
+                                val downloadUrl = format.downloadUrl
+                                if (downloadUrl.isNullOrBlank()) {
+                                    message = "Download URL is not available."
+                                } else {
+                                    pendingDownloadUrls = listOf(downloadUrl)
+                                    pendingHeadersByUrl = emptyMap()
+                                    showDownloadSetup = true
                                 }
                             },
                             enabled = selectedFormat != null,
@@ -846,7 +937,24 @@ fun UltraDownloaderScreen() {
                 }
             }
 
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(20.dp))
+
+            Button(
+                onClick = { showMediaBrowser = true },
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(Icons.Default.Language, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Open Media Browser")
+            }
+
+
+            Spacer(Modifier.height(20.dp))
+
+            AdvancedDownloadsPanel(url = url, engine = downloadEngine)
+
+            Spacer(Modifier.height(24.dp))
 
             // DOWNLOAD FEATURES
 
@@ -870,8 +978,8 @@ fun UltraDownloaderScreen() {
 
             FeatureCard(
                 Icons.Default.HighQuality,
-                "High-quality media",
-                "Up to 4K where available"
+                "Direct media file downloads",
+                "Formats and quality depend on the supplied URL"
             )
 
             Spacer(Modifier.height(10.dp))
@@ -886,8 +994,8 @@ fun UltraDownloaderScreen() {
 
             FeatureCard(
                 Icons.Default.Download,
-                "Smart download manager",
-                "Pause, resume and manage downloads"
+                "Resumable download tasks",
+                "Pause, resume and cancel when byte ranges are supported"
             )
 
             Spacer(Modifier.height(28.dp))
@@ -897,16 +1005,68 @@ fun UltraDownloaderScreen() {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .systemGesturesPadding()
                     .padding(vertical = 16.dp),
                 horizontalArrangement = Arrangement.SpaceAround
             ) {
 
-                BottomItem(Icons.Default.Home, "Home", true)
-                BottomItem(Icons.Default.Download, "Downloads", false)
-                BottomItem(Icons.Default.History, "History", false)
-                BottomItem(Icons.Default.MoreHoriz, "More", false)
+                BottomItem(Icons.Default.Home, "Home", selectedPage == "Home") {
+                    selectedPage = "Home"
+                }
+                BottomItem(Icons.Default.Download, "Downloads", selectedPage == "Downloads") {
+                    selectedPage = "Downloads"
+                }
+                BottomItem(Icons.Default.History, "History", selectedPage == "History") {
+                    selectedPage = "History"
+                }
+                BottomItem(Icons.Default.MoreHoriz, "More", selectedPage == "More") {
+                    selectedPage = "More"
+                }
             }
         }
+    }
+    }
+
+    if (showDownloadSetup && pendingDownloadUrls.isNotEmpty()) {
+        DownloadSetupDialog(
+            urls = pendingDownloadUrls,
+            headersByUrl = pendingHeadersByUrl,
+            engine = downloadEngine,
+            initialConnections = defaultConnections,
+            initialSpeedLimitKb = defaultSpeedLimitKb,
+            onDismiss = {
+                showDownloadSetup = false
+                pendingDownloadUrls = emptyList()
+                pendingHeadersByUrl = emptyMap()
+            },
+            onStart = { items, parts, speedLimit ->
+                var started = 0
+                var failed = 0
+                items.forEach { item ->
+                    try {
+                        downloadEngine.enqueue(
+                            probe = item.probe,
+                            requestedConnections = parts,
+                            requestedFileName = item.fileName,
+                            headers = item.headers,
+                            speedLimitBytesPerSecond = speedLimit
+                        )
+                        started++
+                    } catch (e: Exception) {
+                        failed++
+                    }
+                }
+                showDownloadSetup = false
+                pendingDownloadUrls = emptyList()
+                pendingHeadersByUrl = emptyMap()
+                selectedPage = "Downloads"
+                message = when {
+                    started > 0 && failed == 0 -> "Started $started download(s)."
+                    started > 0 -> "Started $started download(s); $failed could not be queued."
+                    else -> "Unable to queue the selected downloads."
+                }
+            }
+        )
     }
 }
 
@@ -959,10 +1119,12 @@ fun FeatureCard(
 fun BottomItem(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    selected: Boolean
+    selected: Boolean,
+    onClick: () -> Unit
 ) {
 
     Column(
+        modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
 
