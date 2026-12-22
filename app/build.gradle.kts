@@ -42,5 +42,5 @@ dependencies {
 
     // WebView ad filtering engine. Filter subscriptions are downloaded only
     // after the user enables ad blocking in Browser Settings.
-    implementation("com.github.Edsuns.AdblockAndroid:ad-filter:1.0")
+    implementation("com.github.Edsuns.AdblockAndroid:ad-filter:master-SNAPSHOT")
 }
