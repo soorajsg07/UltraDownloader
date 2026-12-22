@@ -53,7 +53,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Ad-block engine is initialized lazily when Browser Settings or the browser is opened.
+
+        // If the preceding launch crashed, show its saved report before loading
+        // Compose or any app feature that might reproduce the same failure.
+        val previousCrashReport = java.io.File(filesDir, "ultradownloader_last_crash.txt")
+        if (previousCrashReport.exists()) {
+            showPreviousCrashReport(previousCrashReport)
+            return
+        }
 
         setContent {
             MaterialTheme(
@@ -68,6 +75,80 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+    private fun showPreviousCrashReport(reportFile: java.io.File) {
+        val report = runCatching { reportFile.readText() }
+            .getOrElse { "The crash report could not be read: ${it.message}" }
+
+        fun dp(value: Int): Int =
+            (value * resources.displayMetrics.density).toInt()
+
+        val root = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(dp(18), dp(22), dp(18), dp(18))
+            setBackgroundColor(android.graphics.Color.rgb(13, 14, 20))
+        }
+
+        val heading = android.widget.TextView(this).apply {
+            text = "UltraDownloader diagnostic report"
+            textSize = 20f
+            setTextColor(android.graphics.Color.WHITE)
+        }
+        root.addView(heading)
+
+        val explanation = android.widget.TextView(this).apply {
+            text = "The previous launch crashed. Copy or share this report and send it here so the exact cause can be fixed."
+            textSize = 14f
+            setTextColor(android.graphics.Color.LTGRAY)
+            setPadding(0, dp(10), 0, dp(12))
+        }
+        root.addView(explanation)
+
+        val copyButton = android.widget.Button(this).apply {
+            text = "COPY CRASH REPORT"
+            setOnClickListener {
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(
+                    android.content.ClipData.newPlainText("UltraDownloader crash report", report)
+                )
+                text = "COPIED"
+            }
+        }
+        root.addView(copyButton)
+
+        val shareButton = android.widget.Button(this).apply {
+            text = "SHARE CRASH REPORT"
+            setOnClickListener {
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_SUBJECT, "UltraDownloader crash report")
+                    putExtra(android.content.Intent.EXTRA_TEXT, report)
+                }
+                startActivity(android.content.Intent.createChooser(send, "Share crash report"))
+            }
+        }
+        root.addView(shareButton)
+
+        val scroll = android.widget.ScrollView(this)
+        val details = android.widget.TextView(this).apply {
+            text = report
+            textSize = 11f
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextColor(android.graphics.Color.WHITE)
+            setTextIsSelectable(true)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+        scroll.addView(details)
+        root.addView(
+            scroll,
+            android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        )
+        setContentView(root)
+    }
 
 private fun isSupportedYoutubeUrl(value: String): Boolean {
     return try {
