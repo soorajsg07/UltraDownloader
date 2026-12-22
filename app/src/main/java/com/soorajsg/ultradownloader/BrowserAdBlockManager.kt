@@ -27,6 +27,7 @@ object BrowserAdBlockManager {
     private const val PREFS = "ultra_browser_adblock"
     private const val KEY_INITIALIZED = "initialized"
     private const val KEY_ALLOWED_DOMAINS = "allowed_domains"
+    private const val KEY_ENABLED_FILTER_URLS = "enabled_filter_urls"
 
     val filterDefinitions = listOf(
         BrowserFilterDefinition(
@@ -84,18 +85,32 @@ object BrowserAdBlockManager {
     }
 
     fun setEnabled(context: Context, enabled: Boolean) {
-        val filter = getFilter(context)
+        val appContext = context.applicationContext
+        val preferences = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val filter = getFilter(appContext)
         val items = ensureSubscriptions(filter)
         val viewModel = filter.viewModel
+
+        // On first enable, turn on the three bundled lists. Later toggles
+        // preserve the user's per-list choices.
+        val savedSelection = preferences.getStringSet(KEY_ENABLED_FILTER_URLS, null)
+        val enabledUrls = savedSelection?.toMutableSet()
+            ?: filterDefinitions.map { it.url }.toMutableSet().also {
+                preferences.edit().putStringSet(KEY_ENABLED_FILTER_URLS, it).apply()
+            }
 
         viewModel.isEnabled.value = enabled
 
         if (enabled) {
-            applyAllowedDomains(filter, context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE))
+            applyAllowedDomains(filter, preferences)
             items.forEach { item ->
-                when {
-                    item.hasDownloaded() -> viewModel.setFilterEnabled(item.id, true)
-                    !item.downloadState.isRunning -> viewModel.download(item.id)
+                if (item.url !in enabledUrls) {
+                    viewModel.setFilterEnabled(item.id, false)
+                } else {
+                    when {
+                        item.hasDownloaded() -> viewModel.setFilterEnabled(item.id, true)
+                        !item.downloadState.isRunning -> viewModel.download(item.id)
+                    }
                 }
             }
         }
@@ -105,14 +120,21 @@ object BrowserAdBlockManager {
         val filter = getFilter(context)
         val item = ensureSubscriptions(filter).firstOrNull { it.url == url } ?: return
         val viewModel = filter.viewModel
+        val preferences = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val enabledUrls = preferences.getStringSet(KEY_ENABLED_FILTER_URLS, null)
+            ?.toMutableSet()
+            ?: filterDefinitions.map { it.url }.toMutableSet()
+
+        if (enabled) enabledUrls.add(url) else enabledUrls.remove(url)
+        preferences.edit().putStringSet(KEY_ENABLED_FILTER_URLS, enabledUrls).apply()
+
+        // Master switch stays authoritative: saving a list choice never
+        // silently turns the whole blocker on.
+        if (viewModel.isEnabled.value != true) return
 
         if (!enabled) {
             viewModel.setFilterEnabled(item.id, false)
             return
-        }
-
-        if (viewModel.isEnabled.value != true) {
-            setEnabled(context, true)
         }
 
         val refreshed = viewModel.filters.value?.get(item.id) ?: item
